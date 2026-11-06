@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type {
+  BackgroundTaskInfo,
   ContentBlock,
   FileChange,
   FileEdit,
@@ -307,6 +308,51 @@ function toPlanOutcome(raw: unknown, line: RawLine): PlanOutcome | null {
   return null;
 }
 
+/**
+ * How an MCP call that outlived its wait says it was moved to the background:
+ * `MCP tool "server/tool" is still running after 120s. It was moved to the
+ * background as task kx7t927w3 and keeps running; …`. 184 of them here, and the
+ * sentence is the ONLY place the id is written — `toolUseResult` on those lines
+ * is the content array itself, nothing structured beside it.
+ */
+const MCP_MOVED_TO_BACKGROUND = /\bmoved to the background as task (\w+)/;
+
+/**
+ * The background task a call started or became (`ToolResultInfo.backgroundTask`).
+ *
+ * Read by tool name, like every other structured field here, because the same
+ * key means different things on different tools: `TaskUpdate` writes a `taskId`
+ * for the task LIST, 147 times in this corpus.
+ *
+ *  - `Bash` / `PowerShell`: `backgroundTaskId` — written for `run_in_background`
+ *    AND for a command that outlived its `timeout` and was moved to the background
+ *    on its own (279 + 44 here, against 163 + 32 asked for in the input), so the
+ *    input's flag is not the test.
+ *  - `Monitor`: `taskId`, with the `timeoutMs` and `persistent` that decide when
+ *    the CLI ends it by itself — which notifies nobody.
+ *  - `Workflow`: `taskId`, `status: "async_launched"`.
+ *  - `mcp__*`: the sentence above, and only on those: an `ExitPlanMode` whose plan
+ *    QUOTED that sentence matched it once.
+ *
+ * An Agent is not here on purpose: it is a subagent, read off its own transcript.
+ */
+function toBackgroundTask(toolName: string, raw: unknown, content: unknown): BackgroundTaskInfo | null {
+  if (toolName.startsWith('mcp__')) {
+    const m = MCP_MOVED_TO_BACKGROUND.exec(extractResultText(content).slice(0, 400));
+    return m ? { id: m[1], timeoutMs: null, persistent: false } : null;
+  }
+  if (!isRec(raw)) return null;
+  if (toolName === 'Bash' || toolName === 'PowerShell') {
+    const id = str(raw.backgroundTaskId);
+    return id ? { id, timeoutMs: null, persistent: false } : null;
+  }
+  if (toolName === 'Monitor' || toolName === 'Workflow') {
+    const id = str(raw.taskId);
+    return id ? { id, timeoutMs: num(raw.timeoutMs), persistent: raw.persistent === true } : null;
+  }
+  return null;
+}
+
 /** The generic refusal, which says nothing about why and is not feedback. */
 const GENERIC_REFUSAL = /^(The user declined\.|The user doesn't want to proceed with this tool use)/;
 
@@ -375,6 +421,7 @@ function buildResult(
   plan: PlanOutcome | null,
   attachments: SentAttachment[] | null,
   diff: ToolDiff | null,
+  backgroundTask: BackgroundTaskInfo | null,
 ): ToolResultInfo {
   let text = extractResultText(c.content);
   const totalChars = text.length;
@@ -406,6 +453,7 @@ function buildResult(
     plan,
     attachments,
     diff,
+    backgroundTask,
   };
 }
 
@@ -1463,6 +1511,8 @@ export async function parseTranscript(
                 tool.toolName === 'ExitPlanMode' ? planOutcome : null,
                 tool.toolName === 'SendUserFile' ? sentAttachments : null,
                 diff,
+                // A failed call started nothing, whatever its line says.
+                c.is_error === true ? null : toBackgroundTask(tool.toolName, o.toolUseResult, c.content),
               );
               if (tool.result?.isError) mcp.callFailed(tool.toolName);
               if (diff) recordToolDiff(fileEdits, tool, diff);

@@ -24,6 +24,7 @@ import { useFoldState } from '../lib/folding.ts';
 import { anchorOfKey, focusKeyAt, isJumpControl, parseHighlight, setHighlightTerms, TOOL_PARAM } from '../lib/highlight.ts';
 import { selectMessage, useRestoredSelection } from '../lib/selectedMessage.ts';
 import { collectSessionFiles } from '../lib/sessionFiles.ts';
+import { backgroundLaunches, runningTasks } from '../lib/backgroundTasks.ts';
 import { buildSubagentIndex, runningAgents } from '../lib/subagents.ts';
 import { buildToolCallIndex } from '../lib/toolCalls.ts';
 import { isFromTerminal } from '../lib/terminalPrefs.ts';
@@ -69,7 +70,14 @@ import { TokenPanel } from '../components/viewer/TokenPanel.tsx';
 import { TurnList } from '../components/viewer/TurnList.tsx';
 import { ViewMenu } from '../components/viewer/ViewMenu.tsx';
 import { TOAST_MS } from '../components/NotificationToasts.tsx';
-import { isWaiting, isWorking, waitingSentence, WorkingIndicator } from '../components/viewer/WorkingIndicator.tsx';
+import {
+  isWaiting,
+  isWorking,
+  type Outstanding,
+  outstandingSentence,
+  waitingSentence,
+  WorkingIndicator,
+} from '../components/viewer/WorkingIndicator.tsx';
 
 const FALLBACK_COLOR = 'hsl(0 0% 55%)';
 /** Stable identity while the conversation loads, so the fold state is not rebuilt. */
@@ -1243,10 +1251,21 @@ export function SessionViewPage() {
    */
   const canSendPlan =
     chat.data?.state === 'asking' && chat.data.question?.toolName === 'ExitPlanMode' && !chat.data.blockedReason;
+  /**
+   * The background tasks this conversation started and has seen no end of —
+   * read off the parse, so memoised on it. What the live process says about
+   * them is `runningTasks`, below, on the agents' clock.
+   */
+  const launches = useMemo(() => backgroundLaunches(session?.turns ?? EMPTY_TURNS), [session]);
   // Only where an answer could still change: an agent that has already reported
   // back is settled, and a session with nothing outstanding needs no clock at all.
+  // A task needs one only if it can time out — a Monitor, which the CLI ends
+  // without a word; every other end of a task arrives as a re-parse or a
+  // `live-changed`, and both re-render this page anyway.
   const mayHaveRunning =
-    sessionAlive && subagentIndex.rows.some((r) => r.call !== null && r.reports.length === 0);
+    sessionAlive &&
+    (subagentIndex.rows.some((r) => r.call !== null && r.reports.length === 0) ||
+      launches.some((l) => l.expiresAt !== null));
   useEffect(() => {
     if (!mayHaveRunning) return;
     const timer = setInterval(() => setNow(Date.now()), RUNNING_TICK_MS);
@@ -1267,14 +1286,33 @@ export function SessionViewPage() {
   // Off the same list rather than asked again, so the drawer and the count can
   // never disagree — and so a tick that changes nothing changes no prop.
   const agentRunning = agentId !== null && running.ids.split(',').includes(agentId);
+  /** And which of the background tasks are still running: `runningTasks` is the rule. */
+  const tasks = useMemo(() => runningTasks(launches, { info: liveInfo, now }), [launches, liveInfo, now]);
+  /**
+   * Everything the session has out there besides the turn, for the working row
+   * to count. Keyed on the two SETS rather than on the objects, which are both
+   * rebuilt on every tick of the clock: this feeds the memoised `TurnList`, and a
+   * tick that changes nothing must change no prop.
+   */
+  const outstandingKey = `${running.ids}|${tasks.ids}`;
+  const outstanding = useMemo<Outstanding | null>(
+    () =>
+      running.count + tasks.count > 0
+        ? { agents: running.count, tasks: tasks.count, agentLabels: running.labels, taskLabels: tasks.labels }
+        : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [outstandingKey],
+  );
+  /** Since when, for the foot's one clock once the turn is over: the first of them all to go out. */
+  const outstandingSince =
+    running.since !== null && tasks.since !== null ? Math.min(running.since, tasks.since) : (running.since ?? tasks.since);
   /**
    * The foot's news while the turn is over and something it sent out is not.
    * Written once because two things say it: the row at the end of the
    * conversation, and the follow pill's hover — the pill is the only one of the
    * two still on screen once the reader scrolls away from the end.
    */
-  const agentsWorking =
-    running.count > 0 ? `⑂ ${running.count} subagent${running.count === 1 ? '' : 's'} still working` : null;
+  const stillWorking = outstandingSentence(outstanding);
 
   /**
    * The column's real width, which is the limit OR the window when the window is
@@ -1304,7 +1342,7 @@ export function SessionViewPage() {
   const workingFooter = useMemo(
     () =>
       pending.length === 0 && isWorking(liveInfo) ? (
-        <WorkingIndicator since={flipOf(liveInfo)} activity={activity} />
+        <WorkingIndicator since={flipOf(liveInfo)} activity={activity} outstanding={outstanding} />
       ) : /**
        * A dialog is on screen — a permission, a question, a plan to approve —
        * and the turn is blocked on the reader. The same row in its waiting
@@ -1318,13 +1356,16 @@ export function SessionViewPage() {
           since={flipOf(liveInfo)}
           activity={activity}
           waitingFor={liveInfo?.waitingFor ?? null}
+          outstanding={outstanding}
         />
       ) : /**
        * The turn is over and something it sent out is not, which is a state the
        * foot of the conversation said nothing about: an agent is launched
        * asynchronously, the turn ENDS while it works, and the report is what
        * wakes the session up again — so the last thing on screen was a finished
-       * answer while three agents were still going.
+       * answer while three agents were still going. A background task is the
+       * same shape — its notification is what wakes the session — so the two
+       * are counted together.
        *
        * A sentence, where the ordinary row has none: this is the one wait the
        * spinner cannot describe on its own, because the COUNT is the news and
@@ -1334,10 +1375,10 @@ export function SessionViewPage() {
        * and `activity` describes the parent's last turn, which is precisely the
        * turn that already ended.
        */
-      pending.length === 0 && agentsWorking !== null ? (
-        <WorkingIndicator since={running.since} startHint="Sent out" news={`${agentsWorking}…`} />
+      pending.length === 0 && stillWorking !== null ? (
+        <WorkingIndicator since={outstandingSince} startHint="Sent out" news={`${stillWorking}…`} />
       ) : undefined,
-    [pending.length, liveInfo, activity, agentsWorking, running.since],
+    [pending.length, liveInfo, activity, outstanding, stillWorking, outstandingSince],
   );
   /**
    * The follow-the-end pill. Keyed on the session id, so opening another one
@@ -1834,8 +1875,8 @@ export function SessionViewPage() {
               following={follow.following}
               toggle={follow.toggle}
               unseen={follow.unseen}
-              working={isWorking(liveInfo) || agentsWorking !== null}
-              workingWhat={isWorking(liveInfo) ? undefined : (agentsWorking ?? undefined)}
+              working={isWorking(liveInfo) || stillWorking !== null}
+              workingWhat={isWorking(liveInfo) ? undefined : (stillWorking ?? undefined)}
               waiting={isWaiting(liveInfo) ? waitingSentence(liveInfo?.waitingFor ?? null) : undefined}
                   liftPx={pillLift}
                 />

@@ -820,6 +820,27 @@ export interface ToolResultInfo {
    * nothing.
    */
   diff: ToolDiff | null;
+  /**
+   * The background task this call started or became, when it did: the id a
+   * `<task-notification>` and a `TaskStop` name it by. Null on every other call,
+   * on a failed one, and on an Agent — an agent is a subagent, counted from its
+   * own transcript, never as a task.
+   *
+   * Read by tool name, because a `taskId` means this only on some of them
+   * (`TaskUpdate` writes one for the task LIST). Where each comes from, and how
+   * a task ends, is in [AI_TRANSCRIPTS.md](../../docs/AI_TRANSCRIPTS.md#background-tasks).
+   */
+  backgroundTask: BackgroundTaskInfo | null;
+}
+
+/** What a call that went to the background says about the task it became. */
+export interface BackgroundTaskInfo {
+  /** The task id: `b…` for a command, `k…` for an MCP call, `w…` for a workflow. */
+  id: string;
+  /** `Monitor` only: how long it may watch before the CLI ends it. Null or 0 means no limit. */
+  timeoutMs: number | null;
+  /** `Monitor` only: watches for as long as the session lives, whatever the timeout says. */
+  persistent: boolean;
 }
 
 export type ContentBlock =
