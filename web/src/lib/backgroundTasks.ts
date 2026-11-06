@@ -144,14 +144,18 @@ export const NO_TASKS: RunningTasks = { count: 0, ids: '', since: null, labels: 
  *    dead. The new CLI does file a `stopped` notification for them, but several
  *    at once get ONE, naming them in prose under an id of its own (8 in one
  *    here), so the process is the test and not that notification.
- *  - **A `Monitor` timed out** (`expiresAt`): the CLI ends it and tells nobody.
+ *  - **A `Monitor` timed out** (`expiresAt`). The CLI says so in an `<event>`
+ *    ("Monitor expired after 1m 30s…") with NO `<status>`, the same shape as a
+ *    monitor's ordinary events — so the clock is what ends it, not that line.
  *  - **`status: "idle"`, exactly, says no command is running.** The CLI writes
  *    `shell` instead whenever a background Bash is still alive — its test is
- *    `local_bash`, which PowerShell's tasks are too — so a plain `idle` clears
- *    every command whatever the transcript failed to record (one stopped from
- *    the CLI's own task list, say). Only commands: a monitor, a workflow and an
- *    MCP call are other kinds of task, and `idle` says nothing about them. While
- *    busy or waiting the CLI writes neither, so nothing is cleared then.
+ *    `local_bash`, which PowerShell's tasks are too, and so is a `Monitor`'s
+ *    (measured: `shell` with nothing but a monitor running, `idle` the moment it
+ *    expired) — so a plain `idle` clears every command and every monitor,
+ *    whatever the transcript failed to record (one stopped from the CLI's own
+ *    task list, say). Not a workflow or an MCP call, which are other kinds of
+ *    task. While busy or waiting the CLI writes neither, so nothing is cleared
+ *    then.
  */
 export function runningTasks(launches: BackgroundLaunch[], live: { info: LiveInfo | null; now: number }): RunningTasks {
   const { info, now } = live;
@@ -161,7 +165,7 @@ export function runningTasks(launches: BackgroundLaunch[], live: { info: LiveInf
     (l) =>
       !(processStart !== null && l.launchedAt !== null && l.launchedAt < processStart) &&
       !(l.expiresAt !== null && now >= l.expiresAt) &&
-      !(l.kind === 'command' && info.status === 'idle'),
+      !((l.kind === 'command' || l.kind === 'monitor') && info.status === 'idle'),
   );
   if (out.length === 0) return NO_TASKS;
   let since: number | null = null;

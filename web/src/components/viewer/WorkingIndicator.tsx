@@ -1,8 +1,9 @@
 import type { LiveInfo } from '@claude-history/shared';
 import { LIVE_BUSY, LIVE_WAITING } from '@claude-history/shared';
-import { useEffect, useState } from 'react';
+import { type CSSProperties, useEffect, useState } from 'react';
 import { elapsed, formatDateTime } from '../../lib/format.ts';
 import { NO_ACTIVITY, type TurnActivity, turnClocks } from '../../lib/turnActivity.ts';
+import { PILL_CORNER_PX } from './FollowBottom.tsx';
 
 /**
  * What the row SAYS, for the reader who cannot see it turning. The spinner is
@@ -270,7 +271,19 @@ export function WorkingIndicator({
   // No margin of its own: it is spaced by whatever holds it — the turn's rail,
   // or the list itself when there is no turn to hang it on. It wraps rather than
   // overflows: a narrow column or a 150 % zoom must break the line instead of
-  // pushing the seconds off the row.
+  // pushing the seconds off the row. **The words wrap BESIDE the spinner**, in a
+  // box of their own that takes the rest of the line: as flex items of the row,
+  // a sentence or a run of figures too long for what was left of the line went
+  // whole to the next one, and left the ring alone on a line of its own — every
+  // turn on a phone, once the counts made the row long.
+  //
+  // **On a phone the follow pill floats over this row**, which is always the last
+  // thing in a followed conversation: there is no gutter for it to float in, so it
+  // sits on the foot at the right, and it covered half of `⑂ 2 subagents
+  // working` at 360 px. So below the breakpoint the row gives up the pill's
+  // corner — the same `PILL_CORNER_PX` everything else that shares that band
+  // gives up — and its words wrap short of it. Not on a desktop, where the row
+  // starts at the left margin and the pill is in the gutter.
   //
   // **`relative` is load-bearing**, and it is the one thing `Bubble` was giving
   // this row for free (a bubble is positioned for its tail). The sentence below
@@ -285,7 +298,8 @@ export function WorkingIndicator({
   return (
     <div
       role="status"
-      className="relative flex flex-wrap items-center gap-x-2 gap-y-1 py-0.5 text-[var(--text-dim)]"
+      className="relative flex items-center gap-x-2 py-0.5 text-[var(--text-dim)] max-md:pr-[var(--pill-corner)]"
+      style={{ '--pill-corner': `${PILL_CORNER_PX}px` } as CSSProperties}
     >
       {/* The ring the whole app turns — the follow pill, the update button,
           twice in Remote access — in the accent the three dots wore and in the
@@ -309,90 +323,92 @@ export function WorkingIndicator({
           The waiting sentence is drawn by the `news` rule — a resting dot
           cannot name a cause — and plain amber, not the working shimmer: the
           shimmer's sweep says "going", which is the one thing this is not. */}
-      {waiting ? (
-        <span className="text-sm text-amber-300/90">{waitingSentence(waitingFor ?? null)}</span>
-      ) : news ? (
-        <span className="working-label text-sm">{news}</span>
-      ) : (
-        <span className="sr-only">{WORKING}</span>
-      )}
-      {(total !== null || counted) && (
-        <span className="tabular-nums text-xs">
-          {total !== null && (
-            // Out of the announced text: a screen reader repeating the seconds
-            // every second would drown the one thing worth saying. The counts after
-            // them are NOT out of it — they change when something starts or ends,
-            // which is news worth reading out.
-            //
-            // Right where the spinner leaves off, and no longer anchored to the far
-            // side of a bubble that no longer exists. That anchor bought one thing —
-            // `total` growing from "59 s" to "1 min 0 s" pushed leftwards, so the
-            // figure being watched never shifted under the eye — and it cost the row
-            // an empty half and a `max()` against the follow pill's corner that
-            // every call site had to know about. Held here, the width jump lands
-            // once a minute on figures that are already `tabular-nums`, and the
-            // pill's corner is nowhere near a row that starts at the left margin.
-            <span aria-hidden="true">
-              {/* Labelled like the two beside it: bare, it was the only figure
-                  and could only be the turn, but next to "last message" a naked
-                  number is one of three and says nothing about which. */}
-              <Figure label="total" at={total} hint={startHint} />
-              {/* Waiting, the activity clocks stand down: with a dialog on screen
-                  nothing they count can move, and the one figure worth their place
-                  is how long the dialog has been standing there. */}
-              {waiting && since !== null && (
-                <>
-                  {' · '}
-                  <Figure label="waiting" at={since} hint="Waiting since" />
-                </>
-              )}
-              {/* No figure can appear without the turn's own (all three are gated
-                  on a known start), so a separator never opens the row. Inline
-                  text with `nowrap` on each figure: the line breaks at a dot and
-                  never inside "1 min 4 s". */}
-              {!waiting && input !== null && (
-                <>
-                  {' · '}
-                  {/* Second because it re-anchors the reading of the two after
-                      it: a `last message` older than `total`'s own start reads
-                      as a hang until this says the turn was waiting on YOU.
-                      The hover names the act, because the two stamps behind this
-                      one figure are not the same thing: a queued prompt is timed
-                      from when it was TYPED (nothing records the delivery), an
-                      answer from the moment it woke the session back up. */}
-                  <Figure label="last input" at={input} hint={inputTyped ? 'You typed this' : 'You answered'} />
-                </>
-              )}
-              {!waiting && messageAt !== null && (
-                <>
-                  {' · '}
-                  <Figure label="last message" at={messageAt} hint="Last message landed" />
-                </>
-              )}
-              {!waiting && toolAt !== null && (
-                <>
-                  {' · '}
-                  <Figure label="last tool" at={toolAt} hint="Last tool called" />
-                </>
-              )}
-            </span>
-          )}
-          {/* Last, because they are not clocks of this turn: what it sent out and
-              has not heard back from, still running whether or not the turn is. */}
-          {counted && (
-            <>
-              {total !== null && <span aria-hidden="true">{' · '}</span>}
-              {agents > 0 && (
-                <Count n={agents} one="subagent" mark="⑂" heading="Subagents still working:" labels={outstanding?.agentLabels ?? []} />
-              )}
-              {agents > 0 && tasks > 0 && <span aria-hidden="true">{' · '}</span>}
-              {tasks > 0 && (
-                <Count n={tasks} one="task" heading="Background tasks still running:" labels={outstanding?.taskLabels ?? []} />
-              )}
-            </>
-          )}
-        </span>
-      )}
+      <div className="min-w-0 flex-1 leading-5">
+        {waiting ? (
+          <span className="me-2 text-sm text-amber-300/90">{waitingSentence(waitingFor ?? null)}</span>
+        ) : news ? (
+          <span className="working-label me-2 text-sm">{news}</span>
+        ) : (
+          <span className="sr-only">{WORKING}</span>
+        )}
+        {(total !== null || counted) && (
+          <span className="tabular-nums text-xs">
+            {total !== null && (
+              // Out of the announced text: a screen reader repeating the seconds
+              // every second would drown the one thing worth saying. The counts after
+              // them are NOT out of it — they change when something starts or ends,
+              // which is news worth reading out.
+              //
+              // Right where the spinner leaves off, and no longer anchored to the far
+              // side of a bubble that no longer exists. That anchor bought one thing —
+              // `total` growing from "59 s" to "1 min 0 s" pushed leftwards, so the
+              // figure being watched never shifted under the eye — and it cost the row
+              // an empty half and a `max()` against the follow pill's corner that
+              // every call site had to know about. Held here, the width jump lands
+              // once a minute on figures that are already `tabular-nums`, and the
+              // pill's corner is nowhere near a row that starts at the left margin.
+              <span aria-hidden="true">
+                {/* Labelled like the two beside it: bare, it was the only figure
+                    and could only be the turn, but next to "last message" a naked
+                    number is one of three and says nothing about which. */}
+                <Figure label="total" at={total} hint={startHint} />
+                {/* Waiting, the activity clocks stand down: with a dialog on screen
+                    nothing they count can move, and the one figure worth their place
+                    is how long the dialog has been standing there. */}
+                {waiting && since !== null && (
+                  <>
+                    {' · '}
+                    <Figure label="waiting" at={since} hint="Waiting since" />
+                  </>
+                )}
+                {/* No figure can appear without the turn's own (all three are gated
+                    on a known start), so a separator never opens the row. Inline
+                    text with `nowrap` on each figure: the line breaks at a dot and
+                    never inside "1 min 4 s". */}
+                {!waiting && input !== null && (
+                  <>
+                    {' · '}
+                    {/* Second because it re-anchors the reading of the two after
+                        it: a `last message` older than `total`'s own start reads
+                        as a hang until this says the turn was waiting on YOU.
+                        The hover names the act, because the two stamps behind this
+                        one figure are not the same thing: a queued prompt is timed
+                        from when it was TYPED (nothing records the delivery), an
+                        answer from the moment it woke the session back up. */}
+                    <Figure label="last input" at={input} hint={inputTyped ? 'You typed this' : 'You answered'} />
+                  </>
+                )}
+                {!waiting && messageAt !== null && (
+                  <>
+                    {' · '}
+                    <Figure label="last message" at={messageAt} hint="Last message landed" />
+                  </>
+                )}
+                {!waiting && toolAt !== null && (
+                  <>
+                    {' · '}
+                    <Figure label="last tool" at={toolAt} hint="Last tool called" />
+                  </>
+                )}
+              </span>
+            )}
+            {/* Last, because they are not clocks of this turn: what it sent out and
+                has not heard back from, still running whether or not the turn is. */}
+            {counted && (
+              <>
+                {total !== null && <span aria-hidden="true">{' · '}</span>}
+                {agents > 0 && (
+                  <Count n={agents} one="subagent" mark="⑂" heading="Subagents still working:" labels={outstanding?.agentLabels ?? []} />
+                )}
+                {agents > 0 && tasks > 0 && <span aria-hidden="true">{' · '}</span>}
+                {tasks > 0 && (
+                  <Count n={tasks} one="task" heading="Background tasks still running:" labels={outstanding?.taskLabels ?? []} />
+                )}
+              </>
+            )}
+          </span>
+        )}
+      </div>
     </div>
   );
 }

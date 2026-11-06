@@ -1667,7 +1667,7 @@ itself in the reader's eyeline for every second of every turn — so it lives in
 to announce (and which keeps `[role="status"]`'s `textContent` exactly what the
 checks in [AI_TESTING.md](AI_TESTING.md) read). The `news` prop is the other
 half: passing a sentence is what makes one visible, and the only caller that does
-is the subagents-outstanding footer, where the COUNT cannot be inferred from a
+is the work-outstanding footer, where the COUNT cannot be inferred from a
 spinner. That prop is the whole rule — if you are passing a sentence, it is
 because the spinner cannot say it.
 
@@ -1857,7 +1857,15 @@ it was the only figure and could only be the turn.
   gutter where the composer already covered the pill, and two paragraphs
   explaining both. **A row that starts at the left margin has nothing to dodge**,
   so the prop, the switch and the arithmetic are gone from the indicator and from
-  `SessionViewPage` with it.
+  `SessionViewPage` with it. **On a desktop.** A phone has no gutter: the pill
+  sits on the foot at the right, over whatever the conversation ends with — and
+  a followed conversation ends with this row. Once the counts made it long it
+  ran under the pill at 360 px (`⑂ 2 subagents work…` and the pill on top), so
+  below the breakpoint the row pads `PILL_CORNER_PX` on the right and wraps
+  short of it — a constant, not the `max()`, because on a phone the column IS
+  the window. Its words wrap in a box of their own beside the spinner, which is
+  the other half of the same fix: as separate flex items, a run of figures too
+  long for the line went whole to the next one and left the ring alone above it.
 - **`columnWidth` itself stays, for the foot.** What genuinely stands in the
   pill's corner still pays for it with the same `max()` and the same
   `PILL_CORNER_PX` (which lives in `FollowBottom.tsx`, because it is a fact about
@@ -1868,13 +1876,40 @@ it was the only figure and could only be the turn.
   ([AI_RUNNING_CLAUDE.md](AI_RUNNING_CLAUDE.md#starting-one-that-does-not-exist-yet))
   has no conversation to follow and so no pill.
 
+### What the turn sent out, counted after the clocks
+
+The clocks say how long the turn has run and whether it is going anywhere; they
+say nothing about what it has running ELSEWHERE — the subagents it sent out and
+the background tasks it started, both of which outlive the turn and both of which
+end by waking the session back up. So the row ends in a count of each,
+`⑂ 2 subagents working · 1 task working`, whenever either is non-zero.
+
+- **In both modes, working and waiting.** A dialog on screen stops the turn and
+  nothing it sent out, so the waiting row keeps the counts while its activity
+  clocks stand down.
+- **Counted by the page, not by the row**: `runningAgents` for the agents and
+  `runningTasks` for the tasks (`lib/backgroundTasks.ts`, with the five ways a
+  task ends in [AI_TRANSCRIPTS.md](AI_TRANSCRIPTS.md#background-tasks)). Both
+  are recomputed on the agents' 15 s clock, so the page passes `outstanding`
+  memoised on the two SETS of ids — a tick that changes nothing must change no
+  prop of the memoised `TurnList`.
+- **Announced, where the clocks are not.** The figures are `aria-hidden` because
+  a live region reading the seconds every second would drown everything; a count
+  changes when something starts or ends, which is exactly what is worth reading
+  out. So the counts sit outside that span, inside the same text box.
+- **The hover lists what is counted** — each agent's description, each task's
+  stated intent (or its MCP tool, or its command). The visible words stand on
+  their own, so a phone loses the list and nothing else.
+- **Once the turn is over they are the sentence, not a segment**: the footer
+  passes `news` and no `outstanding`, so the same counts are never said twice.
+
 ### The same row inside a subagent's drawer
 
 An agent's transcript is a conversation and gets watched like one, so the drawer hangs the same footer off the same `TurnList` ([AI_AGENTS_QUESTIONS_PLANS.md](AI_AGENTS_QUESTIONS_PLANS.md#a-running-agent)). Three readings change their source and none changes its meaning:
 
 - **`total` counts from the agent's own first line** (`turnActivity().startedAt`), and its hover says `Sent out` rather than `Turn started`. Nothing else could say when it began: there is no `<pid>.json` for an agent, and its first line IS its brief. It is also the one caller whose `since` IS that line, so the gap `turnClocks` measures is zero and `last input` never appears here — an agent is not asked anything by the user.
 - **Whether it is working is the page's answer**, not the drawer's — a report that has not come back, a CLI still alive, and a recent write. **Never the parent being mid-turn**: an agent outlives the turn that launched it, and gating on `busy` took the row away from an agent that was still writing. Where the silence says nothing the row is not drawn at all; the rule, its clock and its blind spot live with the panel.
-- **A turn can end with agents still out there**, and the foot of the conversation says so in the same row — as the one variant that draws a sentence at all: `⑂ N subagents still working…` through `news`, one clock, counting from when the first of them was sent out. It has to be written because it cannot be inferred: the count is the news, and `Claude is working…` there would be false — Claude is idle, and what it sent out is not. Its three other clocks are deliberately absent: what has landed inside those transcripts is in THEIR drawers, and the parent's `activity` describes the turn that just ended — which is also why passing none leaves `total` counting from the flip, exactly as it always did.
+- **A turn can end with agents still out there**, or with background tasks, and the foot of the conversation says so in the same row — as the one variant that draws a sentence at all: `⑂ 2 subagents and 1 task still working…` through `news` (`outstandingSentence`, which the follow pill's hover reads too), one clock, counting from when the first of them was sent out. It has to be written because it cannot be inferred: the count is the news, and `Claude is working…` there would be false — Claude is idle, and what it sent out is not. Its three other clocks are deliberately absent: what has landed inside those transcripts is in THEIR drawers, and the parent's `activity` describes the turn that just ended — which is also why passing none leaves `total` counting from the flip, exactly as it always did.
 - **The pill's corner is bought with bottom padding** (`pb-14`), and it still is now that the clocks no longer sit in it: the band the pill floats in (16 px off the foot plus its own 30) is emptied for whatever the transcript ends with — a bubble's corner, the working row, a fold strip. The conversation's foot buys the same corner with the `max()` over its column width, which only locates the pill for a column centred in the window; this one is a 44 rem panel pinned to the right edge, so it pads the bottom and not the sides.
 
 ## Verify

@@ -258,7 +258,9 @@ export const LIVE_WAITING = 'waiting';
 /**
  * The turn is over. Two values, because `shell` is `idle` with a background
  * Bash command still running (AI_TRANSCRIPTS.md has the CLI's own test) — nothing
- * about the conversation differs, so nothing here tells the two apart.
+ * about the conversation differs, so nothing here tells the two apart but the
+ * count of background tasks (`web/src/lib/backgroundTasks.ts`), for which a plain
+ * `idle` means no command or monitor is running.
  */
 export const LIVE_STOPPED: readonly string[] = ['idle', 'shell'];
 

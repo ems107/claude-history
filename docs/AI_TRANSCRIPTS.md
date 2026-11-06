@@ -18,6 +18,7 @@ Related: token and cost fields are in [AI_COST_AND_CONTEXT.md](AI_COST_AND_CONTE
 - **The file is a TREE.** Walk `parentUuid` from the last line; bridge compactions with `logicalParentUuid`; resolve an edge to the LAST occurrence of the parent.
 - **Take the LAST occurrence of any sidecar** (they are re-appended per turn) and dedupe.
 - **Wrap every `JSON.parse` of a transcript line in try/catch**: lines can be corrupt or half-written, and active files grow while being read.
+- **A background task has five ends, and only one of them is a notification** — a `TaskStop`, a monitor's timeout, the CLI exiting and a plain `idle` write nothing that names the task.
 - **`status` in `sessions/<pid>.json` has exactly four values**, and `waiting` means a dialog is on screen — with `waitingFor` naming it. A stop is a transition, which nothing on disk records.
 - **Nothing here is permanent** — Claude Code sweeps its own history on `cleanupPeriodDays`.
 
@@ -210,6 +211,31 @@ The same `task-id` **may notify more than once** (its own `<note>` says so: an a
 
 **Inside a SUBAGENT transcript the same notification is written `isMeta: true`** — that is how an agent learns one of its own agents has finished. The parser drops isMeta user lines (only `/context` survived), so the reports of every nested agent were read and thrown away: 4 of the 37 notifications in subagent files, against 0 of the 69 in session files. Test `injectedOrigin` BEFORE the drop; it is exact — of the 73 isMeta user lines in this corpus, those 4 are the only ones carrying an `origin` at all. Since CLI 2.1.271 a session file holds such lines too: an agent's hand-back that wakes an idle session is written `isMeta` with `origin.kind: "peer"` ([Subagents](AI_AGENTS_QUESTIONS_PLANS.md#subagents)).
 
+### Background tasks
+
+**A background task is anything Claude did not wait for, and the transcript records when it started, not when it is running.** Nothing on disk is a list of running tasks, so "N tasks working" is read by pairing each launch with its end — `ToolResultInfo.backgroundTask` keeps the launch, `web/src/lib/backgroundTasks.ts` holds the pairing. Agents are left out: they are subagents with transcripts of their own ([Subagents](AI_AGENTS_QUESTIONS_PLANS.md#subagents)).
+
+**The launch is on the call's `tool_result` line, and where its id is written depends on the tool** — so it is read by tool name, never by key: `TaskUpdate` writes a `taskId` too (147 here), and that one is the task LIST.
+
+| Tool | Where the id is | Here |
+| --- | --- | --- |
+| `Bash`, `PowerShell` | `toolUseResult.backgroundTaskId` | 265 + 44 |
+| `Monitor` | `toolUseResult.taskId`, beside `timeoutMs` and `persistent` | 12 |
+| `Workflow` | `toolUseResult.taskId`, `status: "async_launched"` | 1 |
+| `mcp__*` | **the result's TEXT only** — `MCP tool "server/tool" is still running after 120s. It was moved to the background as task <id>…`; `toolUseResult` is the content array and nothing else | 182 |
+
+**`run_in_background` is not the test.** A command that outlives its `timeout` is moved to the background too ("Command did not complete within its 400s timeout and was moved to the background (ID: …)"), with a `backgroundTaskId` exactly like one launched there — 265 commands carry one against 163 asked for in the input. An MCP call gets the same treatment at 120 s, and its sentence is matched on `mcp__` results only: an `ExitPlanMode` whose plan quoted it matched once.
+
+**Five things end a task, and only the first is a notification:**
+
+1. **A `<task-notification>` with a `<status>`** — `completed`, `failed`, or `stopped` — keyed on `<task-id>`. Never on `<tool-use-id>`: an MCP task's notification carries none (178 of 182 end this way). A `Monitor`'s events come down the same channel WITHOUT a status, and end nothing.
+2. **A `TaskStop` that succeeded**, by its `input.task_id`. It writes no notification at all — 0 of 49 — and its result says `task_type: "local_bash"` or `"mcp_task"`.
+3. **A `Monitor` timing out**: unless `persistent`, the CLI ends it `timeoutMs` after it started — 8 of the 12 here end no other way. The CLI (2.1.319) does say so, but as an `<event>` with NO `<status>` ("[Monitor expired after 1m 30s with no events delivered…]"), the very shape of a monitor's ordinary events, so the clock is what ends it and not that line.
+4. **The process exiting.** A task does not outlive its CLI ("it does not survive exiting this session", the MCP sentence says). The next CLI on the session files a `stopped` notification for the ones it finds unfinished — but several get ONE, naming them in prose under an id of its own ("8 background shell command task(s) from the previous session have no completion record…"), so the test is the process (`LiveInfo.startedAt` against the call's stamp), never that line.
+5. **A plain `idle`** in the pid file: the CLI writes `shell` instead whenever a `local_bash` task is alive ([below](#status-has-four-values-and-one-of-them-says-the-session-is-waiting-for-you)), and PowerShell's are `local_bash` too, and so is a monitor's — measured on 2.1.319: `shell` with nothing but a `Monitor` running, `idle` the moment it expired. That is the only end a task stopped from the CLI's own task list leaves — the 2 commands here with neither a notification nor a `TaskStop`. It says nothing about an MCP call or a workflow, which are other kinds of task, and nothing while the session is busy or waiting.
+
+Of the 504 launches in this corpus, the transcript alone closes all but 10 — the 8 monitors that timed out and those 2 commands — and rules 3-5 close those.
+
 ### Queued lines (`attachment` / `queued_command`)
 
 **Anything that queues while a turn is in flight never comes down the `user` path at all.** It is queued (`queue-operation`, `enqueue`/`dequeue`, a sidecar with no uuid) and delivered as an **`attachment` line whose `attachment.type` is `queued_command`**, its `prompt` holding the payload. It is the only attachment type that is ever a message — the rest are context deltas (`total_tokens_reminder` 1,508, `task_reminder` 745, `deferred_tools_delta`, `skill_listing`, …).
@@ -368,7 +394,7 @@ Ybv = ["busy", "shell", "idle", "waiting"]        // the whole set; Xbv() valida
 | `shell` | `idle` with a background Bash command still running | stopped — nothing about the conversation differs |
 | *absent* | a `--print` run (ours included) never writes one | say nothing; the composer answers for those |
 
-`idle` and `shell` are one state to every reader here, which is what `LIVE_STOPPED` is for. The CLI computes the pair as `status === 'idle' && <a background Bash still running> ? 'shell' : status`, the test being `Object.values(tasks).some(t => t.type === 'local_bash' && !<finished>(t.status))` (read out of 2.1.318). So `shell` is an idle session with a background Bash command still running — one Claude started with `run_in_background`, say — and never a shell somebody opened.
+`idle` and `shell` are one state to every reader here but one, which is what `LIVE_STOPPED` is for. The exception is the count of [background tasks](#background-tasks): a plain `idle` is the CLI saying no command or monitor is running, and the only word it ever gives about one stopped from its own task list. The CLI computes the pair as `status === 'idle' && <a background Bash still running> ? 'shell' : status`, the test being `Object.values(tasks).some(t => t.type === 'local_bash' && !<finished>(t.status))` (read out of 2.1.318). So `shell` is an idle session with a background Bash command still running — one Claude started with `run_in_background`, say — and never a shell somebody opened.
 
 **`statusUpdatedAt` is "last re-stamped", not "entered this state".** Read out of 2.1.318: every write that carries a `status` stamps it (`...e.status !== void 0 && {statusUpdatedAt: r}`), and the CLI writes one from an effect keyed on the COMPUTED status, on `waitingFor`, and — while a `dialog open` is up — on whether anything is queued behind it. So a background command starting or ending on an idle session restarts it with nothing about the conversation different, so does a dialog of another kind replacing the one on screen, and so does work queueing behind a menu; two dialogs of the same kind in a row (two permission prompts) change none of the three and stay one stamp. Everything reads it through `flipOf` (`shared/src/live.ts`), and everything that draws or sorts by the idle and waiting clocks inherits this.
 

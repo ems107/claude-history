@@ -329,7 +329,7 @@ const MCP_MOVED_TO_BACKGROUND = /\bmoved to the background as task (\w+)/;
  *    on its own (279 + 44 here, against 163 + 32 asked for in the input), so the
  *    input's flag is not the test.
  *  - `Monitor`: `taskId`, with the `timeoutMs` and `persistent` that decide when
- *    the CLI ends it by itself — which notifies nobody.
+ *    the CLI ends it by itself — announced only as a status-less event.
  *  - `Workflow`: `taskId`, `status: "async_launched"`.
  *  - `mcp__*`: the sentence above, and only on those: an `ExitPlanMode` whose plan
  *    QUOTED that sentence matched it once.
