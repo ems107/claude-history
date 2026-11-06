@@ -156,6 +156,10 @@ export const NO_TASKS: RunningTasks = { count: 0, ids: '', since: null, labels: 
  *    task list, say). Not a workflow or an MCP call, which are other kinds of
  *    task. While busy or waiting the CLI writes neither, so nothing is cleared
  *    then.
+ *
+ * **The blind spot that is left**: an MCP task or a workflow stopped from the
+ * CLI's own task list writes nothing at all, and no status covers its kind, so
+ * it is counted until its process ends. Nothing on disk could say otherwise.
  */
 export function runningTasks(launches: BackgroundLaunch[], live: { info: LiveInfo | null; now: number }): RunningTasks {
   const { info, now } = live;

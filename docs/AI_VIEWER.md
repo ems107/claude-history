@@ -1861,9 +1861,10 @@ it was the only figure and could only be the turn.
   sits on the foot at the right, over whatever the conversation ends with — and
   a followed conversation ends with this row. Once the counts made it long it
   ran under the pill at 360 px (`⑂ 2 subagents work…` and the pill on top), so
-  below the breakpoint the row pads `PILL_CORNER_PX` on the right and wraps
-  short of it — a constant, not the `max()`, because on a phone the column IS
-  the window. Its words wrap in a box of their own beside the spinner, which is
+  below the breakpoint the conversation's foot (`clearsPill`, and only there —
+  a subagent's drawer pads its bottom for its pill instead) pads
+  `PILL_CORNER_PX` on the right and wraps short of it — a constant, not the
+  `max()`, because on a phone the column IS the window. Its words wrap in a box of their own beside the spinner, which is
   the other half of the same fix: as separate flex items, a run of figures too
   long for the line went whole to the next one and left the ring alone above it.
 - **`columnWidth` itself stays, for the foot.** What genuinely stands in the

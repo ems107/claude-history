@@ -74,8 +74,13 @@ export interface Outstanding {
   taskLabels: string[];
 }
 
+/** The one plural rule both the sentence and the counts use. */
+function noun(n: number, one: string): string {
+  return n === 1 ? one : `${one}s`;
+}
+
 function plural(n: number, one: string): string {
-  return `${n} ${one}${n === 1 ? '' : 's'}`;
+  return `${n} ${noun(n, one)}`;
 }
 
 /**
@@ -101,7 +106,7 @@ function Count({ n, one, mark, heading, labels }: { n: number; one: string; mark
   return (
     <span className="whitespace-nowrap" title={[heading, ...labels.map((l) => `• ${l}`)].join('\n')}>
       {mark && <span aria-hidden="true">{mark} </span>}
-      <span className="text-[var(--text)]/90">{n}</span> {n === 1 ? one : `${one}s`} working
+      <span className="text-[var(--text)]/90">{n}</span> {noun(n, one)} working
     </span>
   );
 }
@@ -178,6 +183,7 @@ export function WorkingIndicator({
   news,
   waitingFor,
   outstanding,
+  clearsPill = false,
 }: {
   /**
    * When the wait last started counting (epoch ms); null draws no clocks. For a
@@ -226,6 +232,12 @@ export function WorkingIndicator({
    * `news` sentence already says the same counts.
    */
   outstanding?: Outstanding | null;
+  /**
+   * The row sits in the follow pill's band on a phone — the foot of a followed
+   * conversation — so below the breakpoint it gives the pill's corner up. Only
+   * the caller knows: a subagent's drawer pads its bottom for the pill instead.
+   */
+  clearsPill?: boolean;
 }) {
   // The counter is re-rendered, not recomputed from a stored value: `elapsed`
   // reads the clock, so a tick a second is all it takes to keep it truthful.
@@ -282,8 +294,9 @@ export function WorkingIndicator({
   // sits on the foot at the right, and it covered half of `⑂ 2 subagents
   // working` at 360 px. So below the breakpoint the row gives up the pill's
   // corner — the same `PILL_CORNER_PX` everything else that shares that band
-  // gives up — and its words wrap short of it. Not on a desktop, where the row
-  // starts at the left margin and the pill is in the gutter.
+  // gives up — and its words wrap short of it (`clearsPill`, the caller's call).
+  // Not on a desktop, where the row starts at the left margin and the pill is
+  // in the gutter.
   //
   // **`relative` is load-bearing**, and it is the one thing `Bubble` was giving
   // this row for free (a bubble is positioned for its tail). The sentence below
@@ -298,8 +311,8 @@ export function WorkingIndicator({
   return (
     <div
       role="status"
-      className="relative flex items-center gap-x-2 py-0.5 text-[var(--text-dim)] max-md:pr-[var(--pill-corner)]"
-      style={{ '--pill-corner': `${PILL_CORNER_PX}px` } as CSSProperties}
+      className={`relative flex items-center gap-x-2 py-0.5 text-[var(--text-dim)] ${clearsPill ? 'max-md:pr-[var(--pill-corner)]' : ''}`}
+      style={clearsPill ? ({ '--pill-corner': `${PILL_CORNER_PX}px` } as CSSProperties) : undefined}
     >
       {/* The ring the whole app turns — the follow pill, the update button,
           twice in Remote access — in the accent the three dots wore and in the

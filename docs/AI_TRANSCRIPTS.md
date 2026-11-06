@@ -234,7 +234,7 @@ The same `task-id` **may notify more than once** (its own `<note>` says so: an a
 4. **The process exiting.** A task does not outlive its CLI ("it does not survive exiting this session", the MCP sentence says). The next CLI on the session files a `stopped` notification for the ones it finds unfinished — but several get ONE, naming them in prose under an id of its own ("8 background shell command task(s) from the previous session have no completion record…"), so the test is the process (`LiveInfo.startedAt` against the call's stamp), never that line.
 5. **A plain `idle`** in the pid file: the CLI writes `shell` instead whenever a `local_bash` task is alive ([below](#status-has-four-values-and-one-of-them-says-the-session-is-waiting-for-you)), and PowerShell's are `local_bash` too, and so is a monitor's — measured on 2.1.319: `shell` with nothing but a `Monitor` running, `idle` the moment it expired. That is the only end a task stopped from the CLI's own task list leaves — the 2 commands here with neither a notification nor a `TaskStop`. It says nothing about an MCP call or a workflow, which are other kinds of task, and nothing while the session is busy or waiting.
 
-Of the 504 launches in this corpus, the transcript alone closes all but 10 — the 8 monitors that timed out and those 2 commands — and rules 3-5 close those.
+Of the 504 launches in this corpus, the transcript alone closes all but 10 — the 8 monitors that timed out and those 2 commands — and rules 3-5 close those. **One case none of the five reaches**: an MCP task or a workflow stopped from the CLI's own task list writes nothing, and no status speaks for its kind, so it is counted until its process ends.
 
 ### Queued lines (`attachment` / `queued_command`)
 

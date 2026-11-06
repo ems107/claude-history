@@ -1259,15 +1259,17 @@ export function SessionViewPage() {
   const launches = useMemo(() => backgroundLaunches(session?.turns ?? EMPTY_TURNS), [session]);
   // Only where an answer could still change: an agent that has already reported
   // back is settled, and a session with nothing outstanding needs no clock at all.
-  // A task needs one only if it can time out — a Monitor, which the CLI ends
-  // without a word; every other end of a task arrives as a re-parse or a
-  // `live-changed`, and both re-render this page anyway.
+  // A task needs one only while it can still time out — a Monitor whose expiry
+  // is ahead, which the CLI announces with no status; every other end of a task
+  // arrives as a re-parse or a `live-changed`, and both re-render this page anyway.
   const mayHaveRunning =
     sessionAlive &&
     (subagentIndex.rows.some((r) => r.call !== null && r.reports.length === 0) ||
-      launches.some((l) => l.expiresAt !== null));
+      launches.some((l) => l.expiresAt !== null && l.expiresAt > now));
   useEffect(() => {
     if (!mayHaveRunning) return;
+    // `now` stood still while nothing needed it, so it starts from the present.
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), RUNNING_TICK_MS);
     return () => clearInterval(timer);
   }, [mayHaveRunning]);
@@ -1290,11 +1292,11 @@ export function SessionViewPage() {
   const tasks = useMemo(() => runningTasks(launches, { info: liveInfo, now }), [launches, liveInfo, now]);
   /**
    * Everything the session has out there besides the turn, for the working row
-   * to count. Keyed on the two SETS rather than on the objects, which are both
+   * to count. Keyed on what it SAYS rather than on the objects, which are both
    * rebuilt on every tick of the clock: this feeds the memoised `TurnList`, and a
    * tick that changes nothing must change no prop.
    */
-  const outstandingKey = `${running.ids}|${tasks.ids}`;
+  const outstandingKey = [running.ids, tasks.ids, ...running.labels, ...tasks.labels].join('\n');
   const outstanding = useMemo<Outstanding | null>(
     () =>
       running.count + tasks.count > 0
@@ -1342,7 +1344,7 @@ export function SessionViewPage() {
   const workingFooter = useMemo(
     () =>
       pending.length === 0 && isWorking(liveInfo) ? (
-        <WorkingIndicator since={flipOf(liveInfo)} activity={activity} outstanding={outstanding} />
+        <WorkingIndicator since={flipOf(liveInfo)} activity={activity} outstanding={outstanding} clearsPill />
       ) : /**
        * A dialog is on screen — a permission, a question, a plan to approve —
        * and the turn is blocked on the reader. The same row in its waiting
@@ -1357,6 +1359,7 @@ export function SessionViewPage() {
           activity={activity}
           waitingFor={liveInfo?.waitingFor ?? null}
           outstanding={outstanding}
+          clearsPill
         />
       ) : /**
        * The turn is over and something it sent out is not, which is a state the
@@ -1376,7 +1379,7 @@ export function SessionViewPage() {
        * turn that already ended.
        */
       pending.length === 0 && stillWorking !== null ? (
-        <WorkingIndicator since={outstandingSince} startHint="Sent out" news={`${stillWorking}…`} />
+        <WorkingIndicator since={outstandingSince} startHint="Sent out" news={`${stillWorking}…`} clearsPill />
       ) : undefined,
     [pending.length, liveInfo, activity, outstanding, stillWorking, outstandingSince],
   );
