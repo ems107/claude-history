@@ -1420,13 +1420,13 @@ export function SessionViewPage() {
    * Only when the pill is in that band: lifted above what is stuck to the foot,
    * or with nothing stuck there at all. Otherwise it is over the foot, lower
    * down. Then the same arithmetic the foot does: the pill's corner, less the
-   * gutter the column leaves beside itself — all of it on a phone, none at the
-   * ordinary width. Divided by the zoom because it is spent INSIDE the zoomed
+   * gutter the column leaves beside itself — none of it at the ordinary width,
+   * all of it on a phone, whose column is the window whatever width is saved. Divided by the zoom because it is spent INSIDE the zoomed
    * box, and the pill is outside it.
    */
   const pillRoom =
     pillLift > 0 || follow.footerHeight === 0
-      ? `max(0px, calc((${String(PILL_CORNER_PX)}px - var(--conv-box, 100vw) / 2 + ${columnWidth} / 2) / ${String(view.zoom / 100)}))`
+      ? `max(0px, calc((${String(PILL_CORNER_PX)}px - var(--conv-box, 100vw) / 2 + ${mobile ? 'var(--conv-box, 100vw)' : columnWidth} / 2) / ${String(view.zoom / 100)}))`
       : '0px';
   /** Inside the list, so an echoed prompt is spaced like the turn it is about to become. */
   const pendingTurns = useMemo(
