@@ -230,8 +230,8 @@ export function WorkingIndicator({
    * but the first word and the ring changes when the turn ends. They were a
    * sentence of their own once, larger and with a light running through it, and
    * the same fact changed size and wording in the second the turn closed. The
-   * ring keeps turning, because something is still going, and loses the accent,
-   * because it is not Claude.
+   * ring keeps turning, because something is still going, in the blue of what
+   * Claude sent out, because it is not Claude — the badge's own colour for this.
    *
    * `since` is when the first of them was sent out, and the only clock: the
    * others describe a turn that has already ended.
@@ -353,7 +353,7 @@ export function WorkingIndicator({
         <span
           aria-hidden="true"
           className={`size-3 shrink-0 translate-y-px animate-spin rounded-full border-2 border-t-transparent ${
-            offTurn ? 'border-[var(--text-dim)]' : 'border-[var(--accent)]'
+            offTurn ? 'border-sky-400' : 'border-[var(--accent)]'
           }`}
         />
       )}

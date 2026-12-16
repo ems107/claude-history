@@ -16,6 +16,7 @@ import { planFeedback, planTitle, toMessageUsage, toolIntent } from './parser.ts
 import { feedCostDrivers } from './costDriverFeed.ts';
 import { requestReader } from './requests.ts';
 import { subagentDirs } from './scanner.ts';
+import { taskReader } from './taskReader.ts';
 import { INTENT_ROLE, PLAN_ROLE, RECAP_ROLE, RECAP_SUBTYPE, systemChars } from './searchText.ts';
 import { extractPrompt, injectedOrigin, queuedPrompt, thinkingKind } from './summarizer.ts';
 
@@ -205,6 +206,7 @@ export async function enrichSession(
     | null = null;
   let compactedSinceLastRequest = false;
   const requests = requestReader();
+  const tasks = taskReader();
   const drivers = costDriverTracker();
 
   const dayBucket = (day: string): DailyUsage =>
@@ -241,6 +243,7 @@ export async function enrichSession(
     // the prompts, the tool calls, the compactions and the daily buckets did
     // not, and neither did the indexed text.
     if (isReplay(o)) continue;
+    tasks.read(o);
     // The same lines the parser feeds its tracker, so a day's reasons add up to
     // the session's — see `feedCostDrivers`.
     feedCostDrivers(drivers, o, line);
@@ -494,6 +497,7 @@ export async function enrichSession(
       plans: [...plans.values()],
       prLinks,
       forkedFrom,
+      openTasks: tasks.open(),
       carriedOverUsage,
       runIds: [...runIds],
     },

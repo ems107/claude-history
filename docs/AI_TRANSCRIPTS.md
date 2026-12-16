@@ -213,18 +213,18 @@ The same `task-id` **may notify more than once** (its own `<note>` says so: an a
 
 ### Background tasks
 
-**A background task is anything Claude did not wait for, and the transcript records when it started, not when it is running.** Nothing on disk is a list of running tasks, so "N tasks working" is read by pairing each launch with its end — `ToolResultInfo.backgroundTask` keeps the launch, `web/src/lib/backgroundTasks.ts` holds the pairing. Agents are left out: they are subagents with transcripts of their own ([Subagents](AI_AGENTS_QUESTIONS_PLANS.md#subagents)).
+**A background task is anything Claude did not wait for, and the transcript records when it started, not when it is running.** Nothing on disk is a list of running tasks, so "N tasks working" is read by pairing each launch with its end. Two halves, one home each: `taskReader` (server) reads the transcript's side, fed by the two passes that already read the whole file — the parser for the open session, the enricher for the list — and answers `openTasks`; `runningTasks` (shared) asks the live process about each of those, so nothing that is not live counts any. Agents are left out: they are subagents with transcripts of their own ([Subagents](AI_AGENTS_QUESTIONS_PLANS.md#subagents)).
 
 **The launch is on the call's `tool_result` line, and where its id is written depends on the tool** — so it is read by tool name, never by key: `TaskUpdate` writes a `taskId` too (147 here), and that one is the task LIST.
 
 | Tool | Where the id is | Here |
 | --- | --- | --- |
-| `Bash`, `PowerShell` | `toolUseResult.backgroundTaskId` | 265 + 44 |
-| `Monitor` | `toolUseResult.taskId`, beside `timeoutMs` and `persistent` | 12 |
+| `Bash`, `PowerShell` | `toolUseResult.backgroundTaskId` | 442 + 80 |
+| `Monitor` | `toolUseResult.taskId`, beside `timeoutMs` and `persistent` | 37 |
 | `Workflow` | `toolUseResult.taskId`, `status: "async_launched"` | 1 |
-| `mcp__*` | **the result's TEXT only** — `MCP tool "server/tool" is still running after 120s. It was moved to the background as task <id>…`; `toolUseResult` is the content array and nothing else | 182 |
+| `mcp__*` | **the result's TEXT only** — `MCP tool "server/tool" is still running after 120s. It was moved to the background as task <id>…`; `toolUseResult` is the content array and nothing else | 430 |
 
-**`run_in_background` is not the test.** A command that outlives its `timeout` is moved to the background too ("Command did not complete within its 400s timeout and was moved to the background (ID: …)"), with a `backgroundTaskId` exactly like one launched there — 265 commands carry one against 163 asked for in the input. An MCP call gets the same treatment at 120 s, and its sentence is matched on `mcp__` results only: an `ExitPlanMode` whose plan quoted it matched once.
+**`run_in_background` is not the test.** A command that outlives its `timeout` is moved to the background too ("Command did not complete within its 400s timeout and was moved to the background (ID: …)"), with a `backgroundTaskId` exactly like one launched there — when first counted, 265 commands carried one against 163 asked for in the input. An MCP call gets the same treatment at 120 s, and its sentence is matched on `mcp__` results only: an `ExitPlanMode` whose plan quoted it matched once.
 
 **Five things end a task, and only the first is a notification:**
 
@@ -233,6 +233,10 @@ The same `task-id` **may notify more than once** (its own `<note>` says so: an a
 3. **A `Monitor` timing out**: unless `persistent`, the CLI ends it `timeoutMs` after it started — 8 of the 12 here end no other way. The CLI (2.1.319) does say so, but as an `<event>` with NO `<status>` ("[Monitor expired after 1m 30s with no events delivered…]"), the very shape of a monitor's ordinary events, so the clock is what ends it and not that line.
 4. **The process exiting.** A task does not outlive its CLI ("it does not survive exiting this session", the MCP sentence says). The next CLI on the session files a `stopped` notification for the ones it finds unfinished — but several get ONE: named in prose at first ("8 background shell command task(s) from the previous session have no completion record…"), and since at least 2.1.347 as several `<task-id>` tags in a row, of which `parseNotification` reads the first. So the test is the process (`LiveInfo.startedAt` against the call's stamp), never that line.
 5. **A plain `idle`** in the pid file: the CLI writes `shell` instead whenever a `local_bash` task is alive ([below](#status-has-four-values-and-one-of-them-says-the-session-is-waiting-for-you)), and PowerShell's are `local_bash` too, and so is a monitor's — measured on 2.1.319: `shell` with nothing but a `Monitor` running, `idle` the moment it expired. That is the only end a task stopped from the CLI's own task list leaves. It says nothing about an MCP call or a workflow, which are other kinds of task, and nothing while the session is busy or waiting.
+
+**And `shell` says the opposite, for a task the transcript never saw.** A command an AGENT leaves running outlives the agent's report, belongs to no call in this file, and still holds the session in `shell` and wakes it when it ends (measured on 2.1.349). So `shell` with no command counted is one command, unnamed. The other way round does not hold: with only an MCP task out the CLI writes a plain `idle`, and those are not the exception — 149 of the 316 tasks that ended here with the turn closed and an owner the count knows were MCP calls, against 167 commands — which is why the count cannot be read off the status alone.
+
+**A `/rewind` is not one of them**: it takes the conversation back and leaves the process running, so the reader does not ask which branch a line is on. The one task here launched on a branch since undone (`9ef9f798`) ran seven minutes more and reported on the branch that was kept.
 
 Of 990 launches (2.1.200 to 2.1.349), the transcript alone closes all but 31: 17 monitors that timed out, and 14 commands that were still running when their CLI ended — a few of them `until` loops waiting for a line that never came, which is a task the count is right to go on showing. Rules 3-5 close those. **One case none of the five reaches**: an MCP task or a workflow stopped from the CLI's own task list writes nothing, and no status speaks for its kind, so it is counted until its process ends.
 

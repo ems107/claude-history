@@ -153,6 +153,7 @@ export function SessionHeader({
   actions,
   menuSections,
   live,
+  tasks,
   onOpenMcp,
 }: {
   detail: SessionDetail;
@@ -173,6 +174,8 @@ export function SessionHeader({
   color: string;
   /** Live state from the page, which tracks it far more closely than the summary. */
   live?: import('@claude-history/shared').LiveInfo | null;
+  /** And what it counts in the background, for the same reason: the working row below says this number too. */
+  tasks?: import('@claude-history/shared').RunningTasks;
   /**
    * Find and the view menu — the two the page owns the state of. The session's
    * own menu is drawn here, after them, because the rename it offers is edited
@@ -279,7 +282,7 @@ export function SessionHeader({
               className="bg-amber-500/15 text-amber-400"
             />
           )}
-          <SessionBadges session={s} omitPr omitNews live={live} />
+          <SessionBadges session={s} omitPr omitNews live={live} tasks={tasks} />
         </span>
         <span className="flex-1" />
         <span className={`shrink-0 ${controlRow}`}>
@@ -314,7 +317,7 @@ export function SessionHeader({
             className="bg-amber-500/15 text-amber-400"
           />
         )}
-        <SessionBadges session={s} omitPr omitNews live={live} />
+        <SessionBadges session={s} omitPr omitNews live={live} tasks={tasks} />
         {/* The one thing about this session that is WRONG, on the phone only.
             The rail says it on a desktop and this row is not drawn there; here
             there is no rail at all, and a mark that lives inside the ⋮ sheet is

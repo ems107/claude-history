@@ -6,9 +6,11 @@ import {
   LIVE_WAITING,
   MAX_STAT_PATHS,
   messageTally,
+  runningTasks,
   type ChatPermissionMode,
   type LiveInfo,
   type MessageItem,
+  type OpenTask,
   type SubagentMeta,
   type Turn,
 } from '@claude-history/shared';
@@ -25,7 +27,6 @@ import { useFoldState } from '../lib/folding.ts';
 import { anchorOfKey, focusKeyAt, isJumpControl, parseHighlight, setHighlightTerms, TOOL_PARAM } from '../lib/highlight.ts';
 import { selectMessage, useRestoredSelection } from '../lib/selectedMessage.ts';
 import { collectSessionFiles } from '../lib/sessionFiles.ts';
-import { backgroundLaunches, runningTasks } from '../lib/backgroundTasks.ts';
 import { buildSubagentIndex, runningAgents } from '../lib/subagents.ts';
 import { buildToolCallIndex } from '../lib/toolCalls.ts';
 import { isFromTerminal } from '../lib/terminalPrefs.ts';
@@ -83,6 +84,7 @@ import {
 const FALLBACK_COLOR = 'hsl(0 0% 55%)';
 /** Stable identity while the conversation loads, so the fold state is not rebuilt. */
 const EMPTY_TURNS: Turn[] = [];
+const NO_OPEN_TASKS: OpenTask[] = [];
 const EMPTY_AGENTS: SubagentMeta[] = [];
 /** How often the running-agent rule re-reads the clock. See `now` below. */
 const RUNNING_TICK_MS = 15_000;
@@ -1234,6 +1236,8 @@ export function SessionViewPage() {
    */
   const [now, setNow] = useState(() => Date.now());
   const sessionAlive = liveInfo !== null;
+  /** What this conversation has seen no end of; `runningTasks`, below, asks the live process about each. */
+  const openTasks = session?.openTasks ?? NO_OPEN_TASKS;
   /**
    * What the CLI is doing, for the Plan panel — and the only thing that tells a
    * plan being WRITTEN from one being put in front of you.
@@ -1252,12 +1256,6 @@ export function SessionViewPage() {
    */
   const canSendPlan =
     chat.data?.state === 'asking' && chat.data.question?.toolName === 'ExitPlanMode' && !chat.data.blockedReason;
-  /**
-   * The background tasks this conversation started and has seen no end of —
-   * read off the parse, so memoised on it. What the live process says about
-   * them is `runningTasks`, below, on the agents' clock.
-   */
-  const launches = useMemo(() => backgroundLaunches(session?.turns ?? EMPTY_TURNS), [session]);
   // Only where an answer could still change: an agent that has already reported
   // back is settled, and a session with nothing outstanding needs no clock at all.
   // A task needs one only while it can still time out — a Monitor whose expiry
@@ -1266,7 +1264,7 @@ export function SessionViewPage() {
   const mayHaveRunning =
     sessionAlive &&
     (subagentIndex.rows.some((r) => r.call !== null && r.reports.length === 0) ||
-      launches.some((l) => l.expiresAt !== null && l.expiresAt > now));
+      openTasks.some((t) => t.expiresAt !== null && t.expiresAt > now));
   useEffect(() => {
     if (!mayHaveRunning) return;
     // `now` stood still while nothing needed it, so it starts from the present.
@@ -1290,7 +1288,7 @@ export function SessionViewPage() {
   // never disagree — and so a tick that changes nothing changes no prop.
   const agentRunning = agentId !== null && running.ids.split(',').includes(agentId);
   /** And which of the background tasks are still running: `runningTasks` is the rule. */
-  const tasks = useMemo(() => runningTasks(launches, { info: liveInfo, now }), [launches, liveInfo, now]);
+  const tasks = useMemo(() => runningTasks(openTasks, { info: liveInfo, now }), [openTasks, liveInfo, now]);
   /**
    * Everything the session has out there besides the turn, for the working row
    * to count. Keyed on what it SAYS rather than on the objects, which are both
@@ -1640,6 +1638,7 @@ export function SessionViewPage() {
               // grows, so the badge would still read "live" through a turn the
               // app itself is running.
               live={liveInfo}
+              tasks={tasks}
               // The rail is not drawn on a phone, so the warning has to reach
               // the header there — and pressing it must OPEN, never toggle shut.
               onOpenMcp={() => {

@@ -28,9 +28,10 @@ import { createLogger } from './logger.ts';
  * split of every cache write, the way its agents' already did. 21: a re-cache
  * keeps its cause, read off the requests the transcript now records. 22: each
  * day keeps what made it expensive (`DailyUsage.drivers`), and what a Workflow
- * run's agents spent.
+ * run's agents spent. 23: the background tasks a session has seen no end of
+ * (`openTasks`).
  */
-export const CACHE_VERSION = 22;
+export const CACHE_VERSION = 23;
 
 const cacheLog = createLogger('cache');
 

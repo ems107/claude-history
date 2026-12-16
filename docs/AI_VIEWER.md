@@ -1486,6 +1486,28 @@ is DOING (`live`, `working`, `waiting`, `idle`, each with its clock) and what it
 is HOLDING FOR YOU. A session idle for half an hour may carry twenty messages
 nobody has read, and the row drew that exactly like one opened a minute ago.
 
+**`idle` is two badges, because there are two ways of being at rest.** One is over
+until somebody types; the other goes on by itself when what it left running
+reports. They were the same grey pill, and which is which is the thing to know
+from outside. So with a background task running it reads `idle · 1 task`, in blue
+with the ring turning:
+
+- **Still `idle`, not a fifth state.** Claude has stopped and will take a prompt,
+  and a task can be a dev server that never ends: called `working` it would spin
+  all day and hold the bell back for good.
+- **Blue is the colour of what Claude sent out** — the ⑂ already wore it — so the
+  four read at a glance: the accent is Claude working, amber is waiting for you,
+  blue is going on without either, grey is nothing. The working row's ring takes
+  the same blue in the same state.
+- **The clock is still how long it has been idle**, like every state badge's, and
+  the hover names the tasks. How long the first of THEM has run is the working
+  row's `for`.
+- **One count, two freshnesses**: the list reads `enrichment.openTasks`, the
+  session page the same list off its own parse, so its header and its working row
+  cannot disagree. Both go through `runningTasks`
+  ([AI_TRANSCRIPTS.md](AI_TRANSCRIPTS.md#background-tasks)). Agents are not in
+  it: the CLI holds a session `busy` while one is out.
+
 - **The unit is the enrichment's `userMessageCount + assistantMessageCount`** —
   typed prompts plus distinct assistant messages, the nearest a summary gets to
   what the follow pill counts ([the end of the conversation](#the-end-of-the-conversation)).
@@ -1554,7 +1576,7 @@ the process is doing, and `liveSectionOf` is the one place it is decided:
 | Section | Who is in it | Order |
 | --- | --- | --- |
 | `Needs attention` (amber dot) | every `waiting` session, bell or no bell; every resting one (`idle`/`shell`) still in the bell — finished and not seen | by when each arrived — the dialog going up, the turn ending — newest first, the two kinds mixed |
-| `Open sessions` (green dot) | every other `busy` or resting one | working first, then the resting ones; each half by its state badge's clock, smallest first |
+| `Open sessions` (green dot) | every other `busy` or resting one | working first, then the resting ones with a background task running, then the rest; each part by its state badge's clock, smallest first |
 
 - **The clock is the state badge's own** (`stateSinceOf`, `lib/liveClock.ts`),
   so the figures on those badges grow down `Needs attention` and down each
@@ -1895,10 +1917,11 @@ end by waking the session back up. So the row ends in a count of each,
   it is the badge's own fact: Claude has stopped and will take a prompt — so only
   a CLI that says so (`LIVE_STOPPED`) gets it, and one that writes no status
   (`claude -p`) gets the counts without the word, since it may be mid-turn. The ring
-  goes on turning, since something is still going, and gives up the accent,
+  goes on turning, since something is still going, in the blue of the badge that
+  says the same thing ([What a list row says](#what-a-list-row-says-you-have-not-seen)),
   since it is not Claude.
 - **Counted by the page, not by the row**: `runningAgents` for the agents and
-  `runningTasks` for the tasks (`lib/backgroundTasks.ts`, with the five ways a
+  `runningTasks` for the tasks (`shared`, with the five ways a
   task ends in [AI_TRANSCRIPTS.md](AI_TRANSCRIPTS.md#background-tasks)). Both
   are recomputed on the agents' 15 s clock, so the page passes `outstanding`
   memoised on what they SAY, ids and labels — a tick that changes nothing must

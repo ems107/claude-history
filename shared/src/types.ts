@@ -167,6 +167,22 @@ export interface PlanRecord {
   feedback: string | null;
 }
 
+/** What kind of thing was sent to the background — what decides which end of it the CLI announces. */
+export type OpenTaskKind = 'command' | 'monitor' | 'workflow' | 'mcp';
+
+/** A background task a transcript started and has seen no end of (`taskReader`). */
+export interface OpenTask {
+  /** The task id, what its notification and a `TaskStop` name it by. */
+  id: string;
+  kind: OpenTaskKind;
+  /** What the hover lists it as. */
+  label: string;
+  /** When the call was made (epoch ms) — what the process that owns it is told by. */
+  launchedAt: number | null;
+  /** A `Monitor` with a timeout: when the CLI ends it by itself. */
+  expiresAt: number | null;
+}
+
 export interface SessionEnrichment {
   userMessageCount: number;
   assistantMessageCount: number;
@@ -226,6 +242,12 @@ export interface SessionEnrichment {
    */
   forkedFrom: string | null;
   /**
+   * The background tasks this transcript has seen no end of — what the list's
+   * badge counts, through `runningTasks`, which asks the live process first:
+   * on a session that is not live they are all long gone.
+   */
+  openTasks: OpenTask[];
+  /**
    * Tokens that arrived WITH the fork: lines copied from the parent, already
    * billed there. Kept apart instead of dropped, because the viewer renders
    * those messages and their pills have to add up to something.
@@ -259,7 +281,7 @@ export const LIVE_WAITING = 'waiting';
  * The turn is over. Two values, because `shell` is `idle` with a background
  * Bash command still running (AI_TRANSCRIPTS.md has the CLI's own test) — nothing
  * about the conversation differs, so nothing here tells the two apart but the
- * count of background tasks (`web/src/lib/backgroundTasks.ts`), for which a plain
+ * count of background tasks (`backgroundTasks.ts`), for which a plain
  * `idle` means no command or monitor is running.
  */
 export const LIVE_STOPPED: readonly string[] = ['idle', 'shell'];
@@ -822,27 +844,6 @@ export interface ToolResultInfo {
    * nothing.
    */
   diff: ToolDiff | null;
-  /**
-   * The background task this call started or became, when it did: the id a
-   * `<task-notification>` and a `TaskStop` name it by. Null on every other call,
-   * on a failed one, and on an Agent — an agent is a subagent, counted from its
-   * own transcript, never as a task.
-   *
-   * Read by tool name, because a `taskId` means this only on some of them
-   * (`TaskUpdate` writes one for the task LIST). Where each comes from, and how
-   * a task ends, is in [AI_TRANSCRIPTS.md](../../docs/AI_TRANSCRIPTS.md#background-tasks).
-   */
-  backgroundTask: BackgroundTaskInfo | null;
-}
-
-/** What a call that went to the background says about the task it became. */
-export interface BackgroundTaskInfo {
-  /** The task id: `b…` for a command, `k…` for an MCP call, `w…` for a workflow. */
-  id: string;
-  /** `Monitor` only: how long it may watch before the CLI ends it. Null or 0 means no limit. */
-  timeoutMs: number | null;
-  /** `Monitor` only: watches for as long as the session lives, whatever the timeout says. */
-  persistent: boolean;
 }
 
 export type ContentBlock =
@@ -1323,6 +1324,8 @@ export interface SessionDetail {
   requests: RequestTables;
   /** What made it expensive, as tokens by reason (`shared/src/costDrivers.ts`): this transcript's requests only. */
   costDrivers: SessionCostDrivers;
+  /** The same list `SessionEnrichment.openTasks` holds, off this parse — which never trails the conversation it is drawn under. */
+  openTasks: OpenTask[];
 }
 
 export interface SubagentDetail {
