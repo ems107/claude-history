@@ -1309,12 +1309,11 @@ export function SessionViewPage() {
   const outstandingSince =
     running.since !== null && tasks.since !== null ? Math.min(running.since, tasks.since) : (running.since ?? tasks.since);
   /**
-   * The foot's news while the turn is over and something it sent out is not.
-   * Written once because two things say it: the row at the end of the
-   * conversation, and the follow pill's hover — the pill is the only one of the
-   * two still on screen once the reader scrolls away from the end.
+   * The same counts as a sentence, for the follow pill's hover once the turn is
+   * over: the pill is what is left on screen when the reader scrolls away from
+   * the row that draws them.
    */
-  const stillWorking = outstandingSentence(outstanding);
+  const outstandingWhat = outstandingSentence(outstanding);
 
   /**
    * The column's real width, which is the limit OR the window when the window is
@@ -1370,18 +1369,16 @@ export function SessionViewPage() {
        * same shape — its notification is what wakes the session — so the two
        * are counted together.
        *
-       * A sentence, where the ordinary row has none: this is the one wait the
-       * spinner cannot describe on its own, because the COUNT is the news and
-       * `Claude is working` would be false — Claude is idle, and what it sent
-       * out is not. One clock only — since the first of them was sent out —
+       * The row's idle mode: `Claude is working` would be false here — Claude is
+       * idle, and what it sent out is not. One clock only — since the first of them was sent out —
        * because what has landed inside their transcripts is in THEIR drawers,
        * and `activity` describes the parent's last turn, which is precisely the
        * turn that already ended.
        */
-      pending.length === 0 && stillWorking !== null ? (
-        <WorkingIndicator since={outstandingSince} startHint="Sent out" news={`${stillWorking}…`} clearsPill />
+      pending.length === 0 && outstanding !== null ? (
+        <WorkingIndicator idle since={outstandingSince} outstanding={outstanding} clearsPill />
       ) : undefined,
-    [pending.length, liveInfo, activity, outstanding, stillWorking, outstandingSince],
+    [pending.length, liveInfo, activity, outstanding, outstandingSince],
   );
   /**
    * The follow-the-end pill. Keyed on the session id, so opening another one
@@ -1878,8 +1875,8 @@ export function SessionViewPage() {
               following={follow.following}
               toggle={follow.toggle}
               unseen={follow.unseen}
-              working={isWorking(liveInfo) || stillWorking !== null}
-              workingWhat={isWorking(liveInfo) ? undefined : (stillWorking ?? undefined)}
+              working={isWorking(liveInfo) || outstanding !== null}
+              workingWhat={isWorking(liveInfo) ? undefined : (outstandingWhat ?? undefined)}
               waiting={isWaiting(liveInfo) ? waitingSentence(liveInfo?.waitingFor ?? null) : undefined}
                   liftPx={pillLift}
                 />

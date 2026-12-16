@@ -84,16 +84,16 @@ function plural(n: number, one: string): string {
 }
 
 /**
- * The outstanding work written out, for the two things that say it once the
- * turn is over: the row at the foot and the follow pill's hover. Null when
- * there is nothing out there. The `⑂` is the subagents' own mark everywhere in
- * the app; a task has none.
+ * The outstanding work as a sentence, for the follow pill's hover once the turn
+ * is over — the row itself draws the same words as counts. Null when there is
+ * nothing out there. The `⑂` is the subagents' own mark everywhere in the app;
+ * a task has none.
  */
 export function outstandingSentence(o: Outstanding | null): string | null {
   if (!o) return null;
   const parts = [o.agents > 0 ? `⑂ ${plural(o.agents, 'subagent')}` : null, o.tasks > 0 ? plural(o.tasks, 'task') : null];
   const said = parts.filter((p): p is string => p !== null);
-  return said.length > 0 ? `${said.join(' and ')} still working` : null;
+  return said.length > 0 ? `${said.join(' and ')} working` : null;
 }
 
 /**
@@ -108,6 +108,22 @@ function Count({ n, one, mark, heading, labels }: { n: number; one: string; mark
       {mark && <span aria-hidden="true">{mark} </span>}
       <span className="text-[var(--text)]/90">{n}</span> {noun(n, one)} working
     </span>
+  );
+}
+
+/** Between two things the row says, and nothing a screen reader should read out. */
+function Dot() {
+  return <span aria-hidden="true">{' · '}</span>;
+}
+
+/** Both counts, the one way every mode of the row draws them. */
+function Counts({ of }: { of: Outstanding }) {
+  return (
+    <>
+      {of.agents > 0 && <Count n={of.agents} one="subagent" mark="⑂" heading="Subagents working:" labels={of.agentLabels} />}
+      {of.agents > 0 && of.tasks > 0 && <Dot />}
+      {of.tasks > 0 && <Count n={of.tasks} one="task" heading="Background tasks running:" labels={of.taskLabels} />}
+    </>
   );
 }
 
@@ -174,13 +190,14 @@ function Figure({ label, at, hint }: { label?: string; at: number; hint: string 
  * `flipOf` / `isWaiting`), a subagent has no such file and reads its own
  * transcript instead. Rendered, this row always means "the turn is still open" —
  * still going, or blocked on the reader (`waitingFor`) — and every call site
- * already had to know which before drawing the rail it hangs on.
+ * already had to know which before drawing the rail it hangs on. The exception
+ * is `idle`, which is the opposite claim and says so in its first word.
  */
 export function WorkingIndicator({
   since,
   activity = NO_ACTIVITY,
   startHint = 'Turn started',
-  news,
+  idle = false,
   waitingFor,
   outstanding,
   clearsPill = false,
@@ -200,19 +217,22 @@ export function WorkingIndicator({
   /** What the `total` figure's hover says it counts from. */
   startHint?: string;
   /**
-   * A sentence worth DRAWING, for a wait the spinner cannot describe on its own.
+   * The row's IDLE mode: the turn is over and something it sent out is not —
+   * agents and tasks outlive the turn, and their report is what wakes the
+   * session back up. Both halves are news, so the row says both: `idle`, the
+   * word the badge uses, and the counts in `outstanding`.
    *
-   * Passing one is what makes it visible, and that is the whole rule: the
-   * ordinary case has nothing to add — a turning ring beside a running clock is
-   * already "Claude is working", and the words spent a line of the reader's
-   * eyeline repeating it for every second of every turn. What cannot be inferred
-   * is a COUNT: a turn can END with agents still running (they are launched
-   * asynchronously and the report is what wakes the session back up), and there
-   * both halves are news — Claude is idle, and three things it sent out are not.
+   * **The counts are the same element here as with a turn open**, so nothing
+   * but the first word and the ring changes when the turn ends. They were a
+   * sentence of their own once, larger and with a light running through it, and
+   * the same fact changed size and wording in the second the turn closed. The
+   * ring keeps turning, because something is still going, and loses the accent,
+   * because it is not Claude.
    *
-   * Absent, `WORKING` is announced and nothing is drawn.
+   * `since` is when the first of them was sent out, and the only clock: the
+   * others describe a turn that has already ended.
    */
-  news?: string;
+  idle?: boolean;
   /**
    * The row's WAITING mode: a dialog is on screen and the turn is blocked on
    * the reader. Its PRESENCE is the switch — the CLI writes `waitingFor` as
@@ -227,9 +247,8 @@ export function WorkingIndicator({
   waitingFor?: string | null;
   /**
    * The subagents and background tasks still running, drawn after the clocks —
-   * in both modes, since neither a turn in flight nor a dialog on screen stops
-   * them. Absent, or all zero, draws nothing. The caller leaves it out when the
-   * `news` sentence already says the same counts.
+   * in every mode, since neither a turn in flight, a dialog on screen nor the
+   * turn ending stops them. Absent, or all zero, draws nothing.
    */
   outstanding?: Outstanding | null;
   /**
@@ -276,9 +295,7 @@ export function WorkingIndicator({
   const during = (at: number | null) => (at !== null && total !== null && at > total ? at : null);
   const messageAt = during(activity.lastMessageAt);
   const toolAt = during(activity.lastToolAt);
-  const agents = outstanding?.agents ?? 0;
-  const tasks = outstanding?.tasks ?? 0;
-  const counted = agents > 0 || tasks > 0;
+  const counts = outstanding && outstanding.agents + outstanding.tasks > 0 ? <Counts of={outstanding} /> : null;
 
   // No margin of its own: it is spaced by whatever holds it — the turn's rail,
   // or the list itself when there is no turn to hang it on. It wraps rather than
@@ -327,24 +344,40 @@ export function WorkingIndicator({
       ) : (
         <span
           aria-hidden="true"
-          className="size-3 shrink-0 animate-spin rounded-full border-2 border-[var(--accent)] border-t-transparent"
+          className={`size-3 shrink-0 animate-spin rounded-full border-2 border-t-transparent ${
+            idle ? 'border-[var(--text-dim)]' : 'border-[var(--accent)]'
+          }`}
         />
       )}
       {/* Deliberately never "writing a response": `busy` covers the whole turn,
           tool calls included, and most of a turn is not prose being written.
           Claiming otherwise would be wrong for most of the time it shows.
-          The waiting sentence is drawn by the `news` rule — a resting dot
-          cannot name a cause — and plain amber, not the working shimmer: the
-          shimmer's sweep says "going", which is the one thing this is not. */}
+          The waiting sentence is the one that is drawn, because a resting dot
+          cannot name a cause, and in plain amber. */}
       <div className="min-w-0 flex-1 leading-5">
         {waiting ? (
           <span className="me-2 text-sm text-amber-300/90">{waitingSentence(waitingFor ?? null)}</span>
-        ) : news ? (
-          <span className="working-label me-2 text-sm">{news}</span>
         ) : (
-          <span className="sr-only">{WORKING}</span>
+          !idle && <span className="sr-only">{WORKING}</span>
         )}
-        {(total !== null || counted) && (
+        {idle && (
+          <span className="text-xs tabular-nums">
+            <span title="The turn is over. What it sent out is still running, and wakes the session when it reports.">idle</span>
+            {counts !== null && (
+              <>
+                <Dot />
+                {counts}
+              </>
+            )}
+            {since !== null && (
+              <span aria-hidden="true">
+                {' · '}
+                <Figure label="for" at={since} hint="Sent out" />
+              </span>
+            )}
+          </span>
+        )}
+        {!idle && (total !== null || counts !== null) && (
           <span className="tabular-nums text-xs">
             {total !== null && (
               // Out of the announced text: a screen reader repeating the seconds
@@ -407,16 +440,10 @@ export function WorkingIndicator({
             )}
             {/* Last, because they are not clocks of this turn: what it sent out and
                 has not heard back from, still running whether or not the turn is. */}
-            {counted && (
+            {counts !== null && (
               <>
-                {total !== null && <span aria-hidden="true">{' · '}</span>}
-                {agents > 0 && (
-                  <Count n={agents} one="subagent" mark="⑂" heading="Subagents still working:" labels={outstanding?.agentLabels ?? []} />
-                )}
-                {agents > 0 && tasks > 0 && <span aria-hidden="true">{' · '}</span>}
-                {tasks > 0 && (
-                  <Count n={tasks} one="task" heading="Background tasks still running:" labels={outstanding?.taskLabels ?? []} />
-                )}
+                {total !== null && <Dot />}
+                {counts}
               </>
             )}
           </span>

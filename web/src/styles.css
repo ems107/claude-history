@@ -196,36 +196,6 @@ body {
   animation: match-flash-tail 2.5s ease-out;
 }
 
-/* A light travelling across the working row's sentence — the one it draws, which
-   is the subagent count, since the ordinary turn now says everything it has to
-   say with the spinner alone. Pure background-position — no transform, no filter
-   — so it cannot affect layout or containing blocks at all. Gated on
-   background-clip support because the text is painted by the gradient through
-   it: without the gate, a browser that lacks it would render `transparent` text
-   and the sentence would vanish.
-
-   (Where three dots used to wave beside it there is now the app's own spinner,
-   drawn from utilities like every other ring in the UI: `animate-spin` on a
-   bordered circle, no keyframes of our own. The dots read as a chat's "someone
-   is typing", which is the one thing that row is not.) */
-@supports ((-webkit-background-clip: text) or (background-clip: text)) {
-  .working-label {
-    background: linear-gradient(
-      90deg,
-      var(--text-dim) 0%,
-      var(--text-dim) 35%,
-      var(--accent) 50%,
-      var(--text-dim) 65%,
-      var(--text-dim) 100%
-    );
-    background-size: 250% 100%;
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    animation: working-shimmer 2.6s linear infinite;
-  }
-}
-
 /* The time a toast has left, as a bar that fills. `scaleX` rather than
    `width` so the ten seconds are a compositor transform instead of a relayout
    per frame — and a transform still reports through `getBoundingClientRect`,
@@ -253,15 +223,6 @@ body {
   }
   to {
     transform: scaleX(1);
-  }
-}
-
-@keyframes working-shimmer {
-  0% {
-    background-position: 160% 0;
-  }
-  100% {
-    background-position: -60% 0;
   }
 }
 
@@ -302,7 +263,7 @@ body {
    honouring the preference would cost the state its only channel, and the user
    who set it would be the one left unable to tell a live turn from a dead one.
    The preference guards against decoration and against vestibular risk from
-   large travel; a shimmer and a 12 px ring are neither. It WAS answered once,
+   large travel; a 12 px ring is neither. It WAS answered once,
    with the travel stripped and a breath of opacity left in its place, and on a
    machine that really asks for it that read as "stopped" — the same failure, to
    the very person it was meant to serve. So the app now holds no rule on the
