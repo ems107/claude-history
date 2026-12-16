@@ -1506,7 +1506,7 @@ with the ring turning:
   session page the same list off its own parse, so its header and its working row
   cannot disagree. Both go through `runningTasks`
   ([AI_TRANSCRIPTS.md](AI_TRANSCRIPTS.md#background-tasks)). Agents are not in
-  it: the CLI holds a session `busy` while one is out.
+  it, nor is a Workflow in practice: the CLI holds a session `busy` while one is out.
 
 - **The unit is the enrichment's `userMessageCount + assistantMessageCount`** —
   typed prompts plus distinct assistant messages, the nearest a summary gets to
@@ -1876,16 +1876,18 @@ it was the only figure and could only be the turn.
   gutter where the composer already covered the pill, and two paragraphs
   explaining both. **A row that starts at the left margin has nothing to dodge**,
   so the prop, the switch and the arithmetic are gone from the indicator and from
-  `SessionViewPage` with it. **On a desktop.** A phone has no gutter: the pill
-  sits on the foot at the right, over whatever the conversation ends with — and
-  a followed conversation ends with this row. Once the counts made it long it
-  ran under the pill at 360 px (`⑂ 2 subagents work…` and the pill on top), so
-  below the breakpoint the conversation's foot (`clearsPill`, and only there —
-  a subagent's drawer pads its bottom for its pill instead) pads
-  `PILL_CORNER_PX` on the right and wraps short of it — a constant, not the
-  `max()`, because on a phone the column IS the window. Its words wrap in a box of their own beside the spinner, which is
-  the other half of the same fix: as separate flex items, a run of figures too
-  long for the line went whole to the next one and left the ring alone above it.
+  `SessionViewPage` with it. **Until the
+  counts made it long.** `⑂ 2 subagents work…` ran under the pill on a phone,
+  which has no gutter for it, and on a desktop too once a panel beside the
+  conversation, an open terminal or the `Full` width had eaten the gutter. So the
+  page works out what has to be given up and hands it down as `--pill-room`: the
+  foot's own `max()`, spent only while the pill stands in the row's band (lifted
+  over what is stuck to the foot, or with nothing stuck there), and divided by
+  the zoom, because the row is inside the zoomed box and the pill is not. It is 0
+  at the ordinary width, and a subagent's drawer, which nobody sets it for, pads
+  its bottom for its pill instead. The words wrap in a box of their own beside
+  the spinner, whole unit by whole unit, and inside one only where a line is too
+  short for it.
 - **`columnWidth` itself stays, for the foot.** What genuinely stands in the
   pill's corner still pays for it with the same `max()` and the same
   `PILL_CORNER_PX` (which lives in `FollowBottom.tsx`, because it is a fact about
@@ -1916,7 +1918,7 @@ end by waking the session back up. So the row ends in a count of each,
   which read as a different component. `idle` is the badge's own word, because
   it is the badge's own fact: Claude has stopped and will take a prompt — so only
   a CLI that says so (`LIVE_STOPPED`) gets it, and one that writes no status
-  (`claude -p`) gets the counts without the word, since it may be mid-turn. The ring
+  (an older `claude -p`) gets the counts without the word, since it may be mid-turn. The ring
   goes on turning, since something is still going, in the blue of the badge that
   says the same thing ([What a list row says](#what-a-list-row-says-you-have-not-seen)),
   since it is not Claude.

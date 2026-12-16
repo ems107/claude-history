@@ -1,9 +1,8 @@
 import type { LiveInfo } from '@claude-history/shared';
 import { LIVE_BUSY, LIVE_WAITING } from '@claude-history/shared';
-import { type CSSProperties, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { elapsed, formatDateTime } from '../../lib/format.ts';
 import { NO_ACTIVITY, type TurnActivity, turnClocks } from '../../lib/turnActivity.ts';
-import { PILL_CORNER_PX } from './FollowBottom.tsx';
 
 /**
  * What the row SAYS, for the reader who cannot see it turning. The spinner is
@@ -97,6 +96,14 @@ export function outstandingSentence(o: Outstanding | null): string | null {
 }
 
 /**
+ * One thing the row says. It moves to the next line whole, so a line breaks at a
+ * dot and never inside `1 min 4 s` — and only where a line is too short for it
+ * on its own, a phone with the thread zoomed in, does it break inside: it would
+ * run out of the row otherwise, and under the pill the row makes room for.
+ */
+const UNIT = 'inline-block max-w-full';
+
+/**
  * One count beside the clocks. Brighter number, quiet caption, like a figure —
  * and the hover lists what it counts, because "2 subagents" says how many and
  * the reader then wants to know which. The visible words stand on their own, so
@@ -104,7 +111,7 @@ export function outstandingSentence(o: Outstanding | null): string | null {
  */
 function Count({ n, one, mark, heading, labels }: { n: number; one: string; mark?: string; heading: string; labels: string[] }) {
   return (
-    <span className="whitespace-nowrap" title={[heading, ...labels.map((l) => `• ${l}`)].join('\n')}>
+    <span className={UNIT} title={[heading, ...labels.map((l) => `• ${l}`)].join('\n')}>
       {mark && <span aria-hidden="true">{mark} </span>}
       <span className="text-[var(--text)]/90">{n}</span> {noun(n, one)} working
     </span>
@@ -145,7 +152,7 @@ function Counts({ of }: { of: Outstanding }) {
  */
 function Figure({ label, at, hint }: { label?: string; at: number; hint: string }) {
   return (
-    <span className="whitespace-nowrap" title={`${hint} ${formatDateTime(at)}`}>
+    <span className={UNIT} title={`${hint} ${formatDateTime(at)}`}>
       {label ? `${label} ` : ''}
       <span className="text-[var(--text)]/90">{elapsed(at)}</span>
     </span>
@@ -200,7 +207,6 @@ export function WorkingIndicator({
   offTurn,
   waitingFor,
   outstanding,
-  clearsPill = false,
 }: {
   /**
    * When the wait last started counting (epoch ms); null draws no clocks. For a
@@ -222,7 +228,7 @@ export function WorkingIndicator({
    * session back up. Both halves are news, so the row says both: `idle`, the
    * word the badge uses, and the counts in `outstanding`.
    *
-   * `'unknown'` is a CLI that writes no status (`claude -p`, the SDK). It may
+   * `'unknown'` is a CLI that writes no status (an older `claude -p`). It may
    * well be mid-turn, so the row makes no claim about Claude either way: the
    * counts and their clock, without the word.
    *
@@ -255,12 +261,6 @@ export function WorkingIndicator({
    * turn ending stops them. Absent, or all zero, draws nothing.
    */
   outstanding?: Outstanding | null;
-  /**
-   * The row sits in the follow pill's band on a phone — the foot of a followed
-   * conversation — so below the breakpoint it gives the pill's corner up. Only
-   * the caller knows: a subagent's drawer pads its bottom for the pill instead.
-   */
-  clearsPill?: boolean;
 }) {
   // The counter is re-rendered, not recomputed from a stored value: `elapsed`
   // reads the clock, so a tick a second is all it takes to keep it truthful.
@@ -310,14 +310,10 @@ export function WorkingIndicator({
   // whole to the next one, and left the ring alone on a line of its own — every
   // turn on a phone, once the counts made the row long.
   //
-  // **On a phone the follow pill floats over this row**, which is always the last
-  // thing in a followed conversation: there is no gutter for it to float in, so it
-  // sits on the foot at the right, and it covered half of `⑂ 2 subagents
-  // working` at 360 px. So below the breakpoint the row gives up the pill's
-  // corner — the same `PILL_CORNER_PX` everything else that shares that band
-  // gives up — and its words wrap short of it (`clearsPill`, the caller's call).
-  // Not on a desktop, where the row starts at the left margin and the pill is
-  // in the gutter.
+  // **The follow pill can float over this row**, which is always the last thing in
+  // a followed conversation, and it covered half of `⑂ 2 subagents working` at
+  // 360 px. `--pill-room` is what the page says has to be given up for it: it
+  // knows where the pill is standing, and it is 0 wherever nobody sets it.
   //
   // **`relative` is load-bearing**, and it is the one thing `Bubble` was giving
   // this row for free (a bubble is positioned for its tail). The sentence below
@@ -332,8 +328,7 @@ export function WorkingIndicator({
   return (
     <div
       role="status"
-      className={`relative flex items-center gap-x-2 py-0.5 text-[var(--text-dim)] ${clearsPill ? 'max-md:pr-[var(--pill-corner)]' : ''}`}
-      style={clearsPill ? ({ '--pill-corner': `${PILL_CORNER_PX}px` } as CSSProperties) : undefined}
+      className="relative flex items-center gap-x-2 py-0.5 pr-[var(--pill-room,0px)] text-[var(--text-dim)]"
     >
       {/* The ring the whole app turns — the follow pill, the update button,
           twice in Remote access — in the accent the three dots wore and in the
@@ -416,9 +411,7 @@ export function WorkingIndicator({
                   </>
                 )}
                 {/* No figure can appear without the turn's own (all three are gated
-                    on a known start), so a separator never opens the row. Inline
-                    text with `nowrap` on each figure: the line breaks at a dot and
-                    never inside "1 min 4 s". */}
+                    on a known start), so a separator never opens the row. */}
                 {!waiting && input !== null && (
                   <>
                     {' · '}

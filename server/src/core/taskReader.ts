@@ -1,6 +1,6 @@
 import type { OpenTask, OpenTaskKind } from '@claude-history/shared';
 import { isRec, num, str, type RawLine } from './jsonl.ts';
-import { injectedOrigin, parseNotification, queuedText } from './summarizer.ts';
+import { injectedOrigin, queuedText } from './summarizer.ts';
 
 /**
  * How an MCP call that outlived its wait says it was moved to the background:
@@ -41,6 +41,44 @@ function labelOf(kind: OpenTaskKind, call: Call): string {
   // `mcp__server-name__tool` → `server-name/tool`, the CLI's own spelling of it.
   if (kind === 'mcp') return call.toolName.slice('mcp__'.length).replace('__', '/');
   return (str(call.input.command) ?? call.toolName).slice(0, 120);
+}
+
+/**
+ * The notification a line carries, or null for every other line.
+ *
+ * Three envelopes: a `user` line when it wakes the session, an `attachment` when
+ * it was queued while Claude worked — and, before that one, the `queue-operation`
+ * that queued it. **That one is when the task ENDED.** The `attachment` is only
+ * written at the next pause in the work, 40 s later at p90 and 23 minutes once,
+ * and a count that waited for it went on showing a task that was over.
+ *
+ * Each envelope says what it carries, and that is asked rather than the text
+ * searched for the tag: a prompt or an agent's report that merely QUOTES a
+ * notification would end a task still running. The queue's line is the one with
+ * nothing but its text, so there the tag has to OPEN it.
+ */
+function notificationOf(o: RawLine): string | null {
+  if (o.type === 'queue-operation') {
+    const text = o.operation === 'enqueue' ? str(o.content) : null;
+    return text?.startsWith(`<${NOTIFICATION}>`) ? text : null;
+  }
+  if (o.type === 'attachment') {
+    return isRec(o.attachment) && o.attachment.commandMode === NOTIFICATION ? queuedText(o.attachment.prompt) : null;
+  }
+  return o.type === 'user' && injectedOrigin(o) === NOTIFICATION && isRec(o.message) ? str(o.message.content) : null;
+}
+
+/**
+ * The tasks a notification says are over: every one it names, if it has a
+ * status. Several at once is how a CLI reports what a dead one left unfinished.
+ *
+ * Only what stands before the `<summary>` is read, which is where the ids and the
+ * status are. What follows is what the task SAID, and a `Monitor` watching an XML
+ * log says `<status>` without having ended.
+ */
+function endedBy(notification: string): string[] {
+  const head = notification.split('<summary>', 1)[0];
+  return head.includes('<status>') ? [...head.matchAll(/<task-id>([^<]+)<\/task-id>/g)].map((m) => m[1].trim()) : [];
 }
 
 /**
@@ -98,41 +136,29 @@ export function taskReader(): { read(o: RawLine): void; open(): OpenTask[] } {
         ? (MCP_MOVED_TO_BACKGROUND.exec((queuedText(block.content) ?? '').slice(0, MCP_HEAD))?.[1] ?? null)
         : str(kind === 'command' ? raw.backgroundTaskId : raw.taskId);
     if (!id) return;
-    // Timed from when it STARTED watching, which is when its result came back.
-    const watchingFrom = stamp(o) ?? call.at;
+    // When it began to run. A call made to run in the background answers as it
+    // starts, and may have waited its turn behind others of the same message; one
+    // that was MOVED there had been running since it was made.
+    const moved = kind === 'mcp' || (kind === 'command' && call.input.run_in_background !== true);
+    const launchedAt = moved ? call.at : (stamp(o) ?? call.at);
     const timeoutMs = kind === 'monitor' && raw.persistent !== true ? num(raw.timeoutMs) : null;
     launched.set(id, {
       id,
       kind,
       label: labelOf(kind, call),
-      launchedAt: call.at,
-      expiresAt: timeoutMs && watchingFrom !== null ? watchingFrom + timeoutMs : null,
+      launchedAt,
+      expiresAt: timeoutMs && launchedAt !== null ? launchedAt + timeoutMs : null,
     });
-  };
-
-  /**
-   * A notification, in either envelope it comes in: waking the session, or
-   * queued while it worked. Each envelope says what it carries, and that is asked
-   * rather than the text searched for the tag: a prompt or an agent's report that
-   * merely QUOTES a notification would end a task that is still running.
-   */
-  const notice = (o: RawLine): void => {
-    let text: string | null = null;
-    if (o.type === 'attachment') {
-      if (isRec(o.attachment) && o.attachment.commandMode === NOTIFICATION) text = queuedText(o.attachment.prompt);
-    } else if (injectedOrigin(o) === NOTIFICATION && isRec(o.message)) {
-      text = str(o.message.content);
-    }
-    if (!text) return;
-    const { taskId, status } = parseNotification(text);
-    if (taskId && status) ended.add(taskId);
   };
 
   return {
     read(o) {
-      if (o.type === 'attachment') return notice(o);
+      const notification = notificationOf(o);
+      if (notification !== null) {
+        for (const id of endedBy(notification)) ended.add(id);
+        return;
+      }
       const content = isRec(o.message) ? o.message.content : null;
-      if (o.type === 'user' && !Array.isArray(content)) return notice(o);
       // Those two only: a request's own copy of the conversation (`api-request-blob`)
       // carries the very same blocks.
       if ((o.type !== 'user' && o.type !== 'assistant') || !Array.isArray(content)) return;

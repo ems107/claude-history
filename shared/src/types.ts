@@ -177,7 +177,7 @@ export interface OpenTask {
   kind: OpenTaskKind;
   /** What the hover lists it as. */
   label: string;
-  /** When the call was made (epoch ms) — what the process that owns it is told by. */
+  /** When it began to run (epoch ms) — what the process that owns it is told by. */
   launchedAt: number | null;
   /** A `Monitor` with a timeout: when the CLI ends it by itself. */
   expiresAt: number | null;

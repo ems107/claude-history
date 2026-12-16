@@ -1321,11 +1321,8 @@ export function SessionViewPage() {
    * blocked bar) or the terminal's start bar — so it is written once here rather
    * than at each of them.
    *
-   * The working indicator's clocks were the one consumer that was not in the
-   * foot, and they stopped being a consumer at all when they moved to the left of
-   * their own row: the pill floats in the scroller's bottom-RIGHT, so a row that
-   * starts at the left margin has nothing to dodge and nothing to be told about
-   * the column.
+   * The working row does the same arithmetic, but only while the pill stands in
+   * its band rather than over the foot: `pillRoom`, below.
    */
   // `--conv-box` and not `100vw`: the conversation is centred in what the rail
   // and the open panel leave behind, and everything that measures the column has
@@ -1342,7 +1339,7 @@ export function SessionViewPage() {
   const workingFooter = useMemo(
     () =>
       pending.length === 0 && isWorking(liveInfo) ? (
-        <WorkingIndicator since={flipOf(liveInfo)} activity={activity} outstanding={outstanding} clearsPill />
+        <WorkingIndicator since={flipOf(liveInfo)} activity={activity} outstanding={outstanding} />
       ) : /**
        * A dialog is on screen — a permission, a question, a plan to approve —
        * and the turn is blocked on the reader. The same row in its waiting
@@ -1357,7 +1354,6 @@ export function SessionViewPage() {
           activity={activity}
           waitingFor={liveInfo?.waitingFor ?? null}
           outstanding={outstanding}
-          clearsPill
         />
       ) : /**
        * The turn is over and something it sent out is not, which is a state the
@@ -1380,7 +1376,6 @@ export function SessionViewPage() {
           offTurn={LIVE_STOPPED.includes(liveInfo?.status ?? '') ? 'idle' : 'unknown'}
           since={outstandingSince}
           outstanding={outstanding}
-          clearsPill
         />
       ) : undefined,
     [pending.length, liveInfo, activity, outstanding, outstandingSince],
@@ -1418,6 +1413,21 @@ export function SessionViewPage() {
     : terminalMode && terminalLayout.open && !terminalLayout.full && terminalLayout.rightGap < PILL_CORNER_PX
       ? terminalLayout.height
       : 0;
+  /**
+   * What the last thing in the conversation gives up on its right, so the pill
+   * never stands on it (`--pill-room`, read by the working row).
+   *
+   * Only when the pill is in that band: lifted above what is stuck to the foot,
+   * or with nothing stuck there at all. Otherwise it is over the foot, lower
+   * down. Then the same arithmetic the foot does: the pill's corner, less the
+   * gutter the column leaves beside itself — all of it on a phone, none at the
+   * ordinary width. Divided by the zoom because it is spent INSIDE the zoomed
+   * box, and the pill is outside it.
+   */
+  const pillRoom =
+    pillLift > 0 || follow.footerHeight === 0
+      ? `max(0px, calc((${String(PILL_CORNER_PX)}px - var(--conv-box, 100vw) / 2 + ${columnWidth} / 2) / ${String(view.zoom / 100)}))`
+      : '0px';
   /** Inside the list, so an echoed prompt is spaced like the turn it is about to become. */
   const pendingTurns = useMemo(
     () =>
@@ -1772,7 +1782,14 @@ export function SessionViewPage() {
                   marginTop: mobile && headerFold.hidden ? headerHeight : undefined,
                 }}
               >
-                <div style={view.zoom === ZOOM_DEFAULT ? undefined : { zoom: `${view.zoom}%` }}>
+                <div
+                  style={
+                    {
+                      '--pill-room': pillRoom,
+                      ...(view.zoom === ZOOM_DEFAULT ? {} : { zoom: `${view.zoom}%` }),
+                    } as React.CSSProperties
+                  }
+                >
                   {/* Only the conversation, deliberately: the drawer below
                       renders the same `TurnList` over a SUBAGENT's transcript,
                       whose uuids are in that file and not in this session — a

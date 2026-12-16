@@ -274,9 +274,9 @@ export function useFollowBottom(
  * gives that corner up wherever the conversation's column reaches the window's
  * edge: the composer's action row, so `Send` is not covered, its blocked bar and
  * the terminal's start bar, all with the same `max()` over the column width — no
- * measuring, no re-render on resize. And on a phone the working row, which is
- * the last thing in a followed conversation and there sits right under the pill;
- * a phone's column is the window, so it takes the constant as it is.
+ * measuring, no re-render on resize. And the working row, which is the last thing
+ * in a followed conversation, whenever the pill stands in its band
+ * (`--pill-room`, in `SessionViewPage`).
  */
 export const PILL_CORNER_PX = 120;
 

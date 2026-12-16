@@ -27,8 +27,9 @@ const isShell = (t: OpenTask): boolean => t.kind === 'command' || t.kind === 'mo
  *    session that is not live has none — and a session that is live again, but
  *    under a NEW process, has none of the old one's either: a call made before
  *    `startedAt` (the pid file's own process start) belongs to a CLI that is
- *    dead. The new CLI does file a `stopped` notification for them, but several
- *    at once get ONE, so the process is the test and not that notification.
+ *    dead. (A CLI that takes the session over files a `stopped` notification for
+ *    those too, which is what closes them when it is OLDER than the call: a
+ *    `/resume` typed in one that was already open keeps its `startedAt`.)
  *  - **A `Monitor` timed out** (`expiresAt`). The CLI says so in an `<event>`
  *    ("Monitor expired after 1m 30s…") with NO `<status>`, the same shape as a
  *    monitor's ordinary events — so the clock is what ends it, not that line.
@@ -46,11 +47,8 @@ const isShell = (t: OpenTask): boolean => t.kind === 'command' || t.kind === 'mo
  * running, so with none counted there is one this conversation did not start —
  * an agent's, left running after it reported — and it is counted without a name.
  *
- * **Two blind spots are left**, and nothing on disk could fill either. An MCP
- * task or a workflow stopped from the CLI's own task list writes nothing at all,
- * and no status covers its kind, so it is counted until its process ends. And
- * `shell` says there is a command, never how many: an agent's leftover beside
- * one of this conversation's own is not counted.
+ * **The blind spot**: `shell` says there is a command, never how many, so an
+ * agent's leftover beside one of this conversation's own is not counted.
  *
  * Pure, and shared because the list, the header and the working row all say it.
  */
