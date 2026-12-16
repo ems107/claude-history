@@ -270,11 +270,13 @@ export function useFollowBottom(
  * How much of the scroller's bottom-right corner this pill needs: its own width
  * plus the 16 px it floats off the edge (`right-4 bottom-4` below).
  *
- * It lives here because it is a fact about the pill, and two places have to give
- * that corner up wherever the conversation's column reaches the window's edge:
- * the composer's action row, so `Send` is not covered, and the working
- * indicator's clocks, so `last tool` is not. Both do it with the same `max()`
- * over the column width — no measuring, no re-render on resize.
+ * It lives here because it is a fact about the pill, and whatever shares its band
+ * gives that corner up wherever the conversation's column reaches the window's
+ * edge: the composer's action row, so `Send` is not covered, its blocked bar and
+ * the terminal's start bar, all with the same `max()` over the column width — no
+ * measuring, no re-render on resize. And the working row, which is the last thing
+ * in a followed conversation, whenever the pill stands in its band
+ * (`--pill-room`, in `SessionViewPage`).
  */
 export const PILL_CORNER_PX = 120;
 

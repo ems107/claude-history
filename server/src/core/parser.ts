@@ -10,6 +10,7 @@ import type {
   McpStatus,
   MessageItem,
   MessageUsage,
+  OpenTask,
   PlanOutcome,
   PrLink,
   RequestTables,
@@ -30,6 +31,7 @@ import { costDriverTracker, sessionDriverCollector } from '@claude-history/share
 import { feedCostDrivers } from './costDriverFeed.ts';
 import { requestReader } from './requests.ts';
 import { subagentDirs, type ScannedSession } from './scanner.ts';
+import { taskReader } from './taskReader.ts';
 import {
   extractPrompt,
   handbackOf,
@@ -631,6 +633,7 @@ export interface ParsedTranscript {
   mcp: McpPicture;
   requests: RequestTables;
   costDrivers: SessionCostDrivers;
+  openTasks: OpenTask[];
 }
 
 /**
@@ -1140,6 +1143,7 @@ export async function parseTranscript(
   const MUTATING_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit']);
   const isReplay = replayFilter();
   const requests = requestReader();
+  const tasks = taskReader();
   const drivers = costDriverTracker();
   const driverTotals = sessionDriverCollector();
   let current: Turn | null = null;
@@ -1303,6 +1307,7 @@ export async function parseTranscript(
     // otherwise be merged by `message.id` into the item written days earlier and
     // append its text to it a second time.
     if (isReplay(o)) continue;
+    tasks.read(o);
     // What made the session expensive, read off the same lines as the
     // enricher reads them — see `feedCostDrivers`.
     feedCostDrivers(drivers, o, line);
@@ -1797,6 +1802,7 @@ export async function parseTranscript(
     mcp: mcp.result(),
     requests: requests.tables(),
     costDrivers: driverTotals.result(drivers.alwaysOnTokens()),
+    openTasks: tasks.open(),
   };
 }
 
@@ -1809,7 +1815,7 @@ export async function parseSession(
   // Workflow agents have no call of their own yet — `linkWorkflowCalls` gives
   // them the run's, which must not make that call open one of them.
   const agentIdByToolUse = new Map(subagents.filter((a) => a.toolUseId).map((a) => [a.toolUseId, a.agentId]));
-  const { turns, prLinks, forkedFrom, fileChanges, mcp, requests, costDrivers } = await parseTranscript(
+  const { turns, prLinks, forkedFrom, fileChanges, mcp, requests, costDrivers, openTasks } = await parseTranscript(
     scanned.filePath,
     agentIdByToolUse,
     projectsDir,
@@ -1829,5 +1835,6 @@ export async function parseSession(
     mcp,
     requests,
     costDrivers,
+    openTasks,
   };
 }

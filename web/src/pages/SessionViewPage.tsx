@@ -2,12 +2,15 @@ import {
   askingFor,
   flipOf,
   LIVE_BUSY,
+  LIVE_STOPPED,
   LIVE_WAITING,
   MAX_STAT_PATHS,
   messageTally,
+  runningTasks,
   type ChatPermissionMode,
   type LiveInfo,
   type MessageItem,
+  type OpenTask,
   type SubagentMeta,
   type Turn,
 } from '@claude-history/shared';
@@ -69,11 +72,19 @@ import { TokenPanel } from '../components/viewer/TokenPanel.tsx';
 import { TurnList } from '../components/viewer/TurnList.tsx';
 import { ViewMenu } from '../components/viewer/ViewMenu.tsx';
 import { TOAST_MS } from '../components/NotificationToasts.tsx';
-import { isWaiting, isWorking, waitingSentence, WorkingIndicator } from '../components/viewer/WorkingIndicator.tsx';
+import {
+  isWaiting,
+  isWorking,
+  type Outstanding,
+  outstandingSentence,
+  waitingSentence,
+  WorkingIndicator,
+} from '../components/viewer/WorkingIndicator.tsx';
 
 const FALLBACK_COLOR = 'hsl(0 0% 55%)';
 /** Stable identity while the conversation loads, so the fold state is not rebuilt. */
 const EMPTY_TURNS: Turn[] = [];
+const NO_OPEN_TASKS: OpenTask[] = [];
 const EMPTY_AGENTS: SubagentMeta[] = [];
 /** How often the running-agent rule re-reads the clock. See `now` below. */
 const RUNNING_TICK_MS = 15_000;
@@ -1225,6 +1236,8 @@ export function SessionViewPage() {
    */
   const [now, setNow] = useState(() => Date.now());
   const sessionAlive = liveInfo !== null;
+  /** What this conversation has seen no end of; `runningTasks`, below, asks the live process about each. */
+  const openTasks = session?.openTasks ?? NO_OPEN_TASKS;
   /**
    * What the CLI is doing, for the Plan panel — and the only thing that tells a
    * plan being WRITTEN from one being put in front of you.
@@ -1245,10 +1258,17 @@ export function SessionViewPage() {
     chat.data?.state === 'asking' && chat.data.question?.toolName === 'ExitPlanMode' && !chat.data.blockedReason;
   // Only where an answer could still change: an agent that has already reported
   // back is settled, and a session with nothing outstanding needs no clock at all.
+  // A task needs one only while it can still time out — a Monitor whose expiry
+  // is ahead, which the CLI announces with no status; every other end of a task
+  // arrives as a re-parse or a `live-changed`, and both re-render this page anyway.
   const mayHaveRunning =
-    sessionAlive && subagentIndex.rows.some((r) => r.call !== null && r.reports.length === 0);
+    sessionAlive &&
+    (subagentIndex.rows.some((r) => r.call !== null && r.reports.length === 0) ||
+      openTasks.some((t) => t.expiresAt !== null && t.expiresAt > now));
   useEffect(() => {
     if (!mayHaveRunning) return;
+    // `now` stood still while nothing needed it, so it starts from the present.
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), RUNNING_TICK_MS);
     return () => clearInterval(timer);
   }, [mayHaveRunning]);
@@ -1267,14 +1287,32 @@ export function SessionViewPage() {
   // Off the same list rather than asked again, so the drawer and the count can
   // never disagree — and so a tick that changes nothing changes no prop.
   const agentRunning = agentId !== null && running.ids.split(',').includes(agentId);
+  /** And which of the background tasks are still running: `runningTasks` is the rule. */
+  const tasks = useMemo(() => runningTasks(openTasks, { info: liveInfo, now }), [openTasks, liveInfo, now]);
   /**
-   * The foot's news while the turn is over and something it sent out is not.
-   * Written once because two things say it: the row at the end of the
-   * conversation, and the follow pill's hover — the pill is the only one of the
-   * two still on screen once the reader scrolls away from the end.
+   * Everything the session has out there besides the turn, for the working row
+   * to count. Keyed on what it SAYS rather than on the objects, which are both
+   * rebuilt on every tick of the clock: this feeds the memoised `TurnList`, and a
+   * tick that changes nothing must change no prop.
    */
-  const agentsWorking =
-    running.count > 0 ? `⑂ ${running.count} subagent${running.count === 1 ? '' : 's'} still working` : null;
+  const outstandingKey = [running.ids, tasks.ids, ...running.labels, ...tasks.labels].join('\n');
+  const outstanding = useMemo<Outstanding | null>(
+    () =>
+      running.count + tasks.count > 0
+        ? { agents: running.count, tasks: tasks.count, agentLabels: running.labels, taskLabels: tasks.labels }
+        : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [outstandingKey],
+  );
+  /** Since when, for the foot's one clock once the turn is over: the first of them all to go out. */
+  const outstandingSince =
+    running.since !== null && tasks.since !== null ? Math.min(running.since, tasks.since) : (running.since ?? tasks.since);
+  /**
+   * The same counts as a sentence, for the follow pill's hover once the turn is
+   * over: the pill is what is left on screen when the reader scrolls away from
+   * the row that draws them.
+   */
+  const outstandingWhat = outstandingSentence(outstanding);
 
   /**
    * The column's real width, which is the limit OR the window when the window is
@@ -1283,11 +1321,8 @@ export function SessionViewPage() {
    * blocked bar) or the terminal's start bar — so it is written once here rather
    * than at each of them.
    *
-   * The working indicator's clocks were the one consumer that was not in the
-   * foot, and they stopped being a consumer at all when they moved to the left of
-   * their own row: the pill floats in the scroller's bottom-RIGHT, so a row that
-   * starts at the left margin has nothing to dodge and nothing to be told about
-   * the column.
+   * The working row does the same arithmetic, but only while the pill stands in
+   * its band rather than over the foot: `pillRoom`, below.
    */
   // `--conv-box` and not `100vw`: the conversation is centred in what the rail
   // and the open panel leave behind, and everything that measures the column has
@@ -1304,7 +1339,7 @@ export function SessionViewPage() {
   const workingFooter = useMemo(
     () =>
       pending.length === 0 && isWorking(liveInfo) ? (
-        <WorkingIndicator since={flipOf(liveInfo)} activity={activity} />
+        <WorkingIndicator since={flipOf(liveInfo)} activity={activity} outstanding={outstanding} />
       ) : /**
        * A dialog is on screen — a permission, a question, a plan to approve —
        * and the turn is blocked on the reader. The same row in its waiting
@@ -1318,26 +1353,32 @@ export function SessionViewPage() {
           since={flipOf(liveInfo)}
           activity={activity}
           waitingFor={liveInfo?.waitingFor ?? null}
+          outstanding={outstanding}
         />
       ) : /**
        * The turn is over and something it sent out is not, which is a state the
        * foot of the conversation said nothing about: an agent is launched
        * asynchronously, the turn ENDS while it works, and the report is what
        * wakes the session up again — so the last thing on screen was a finished
-       * answer while three agents were still going.
+       * answer while three agents were still going. A background task is the
+       * same shape — its notification is what wakes the session — so the two
+       * are counted together.
        *
-       * A sentence, where the ordinary row has none: this is the one wait the
-       * spinner cannot describe on its own, because the COUNT is the news and
-       * `Claude is working` would be false — Claude is idle, and what it sent
-       * out is not. One clock only — since the first of them was sent out —
-       * because what has landed inside their transcripts is in THEIR drawers,
-       * and `activity` describes the parent's last turn, which is precisely the
-       * turn that already ended.
+       * The row's off-turn mode: `Claude is working` would be false here — Claude
+       * is idle, and what it sent out is not. (Only a CLI that SAYS it stopped
+       * is called idle; one that writes no status may be mid-turn.) One clock
+       * only — since the first of them was sent out — because what has landed
+       * inside their transcripts is in THEIR drawers, and `activity` describes
+       * the parent's last turn, which is precisely the turn that already ended.
        */
-      pending.length === 0 && agentsWorking !== null ? (
-        <WorkingIndicator since={running.since} startHint="Sent out" news={`${agentsWorking}…`} />
+      pending.length === 0 && outstanding !== null ? (
+        <WorkingIndicator
+          offTurn={LIVE_STOPPED.includes(liveInfo?.status ?? '') ? 'idle' : 'unknown'}
+          since={outstandingSince}
+          outstanding={outstanding}
+        />
       ) : undefined,
-    [pending.length, liveInfo, activity, agentsWorking, running.since],
+    [pending.length, liveInfo, activity, outstanding, outstandingSince],
   );
   /**
    * The follow-the-end pill. Keyed on the session id, so opening another one
@@ -1372,6 +1413,22 @@ export function SessionViewPage() {
     : terminalMode && terminalLayout.open && !terminalLayout.full && terminalLayout.rightGap < PILL_CORNER_PX
       ? terminalLayout.height
       : 0;
+  /**
+   * What the last thing in the conversation gives up on its right, so the pill
+   * never stands on it (`--pill-room`, read by the working row).
+   *
+   * Only when the pill is in that band: lifted above what is stuck to the foot,
+   * or with nothing stuck there at all. Otherwise it is over the foot, lower
+   * down. Then the same arithmetic the foot does: the pill's corner, less the
+   * gutter the column leaves beside itself — none of it at the ordinary width,
+   * all of it on a phone, whose column is the window whatever width is saved.
+   * Divided by the zoom because it is spent INSIDE the zoomed box, and the pill
+   * is outside it.
+   */
+  const pillRoom =
+    pillLift > 0 || follow.footerHeight === 0
+      ? `max(0px, calc((${String(PILL_CORNER_PX)}px - var(--conv-box, 100vw) / 2 + ${mobile ? 'var(--conv-box, 100vw)' : columnWidth} / 2) / ${String(view.zoom / 100)}))`
+      : '0px';
   /** Inside the list, so an echoed prompt is spaced like the turn it is about to become. */
   const pendingTurns = useMemo(
     () =>
@@ -1592,6 +1649,7 @@ export function SessionViewPage() {
               // grows, so the badge would still read "live" through a turn the
               // app itself is running.
               live={liveInfo}
+              tasks={tasks}
               // The rail is not drawn on a phone, so the warning has to reach
               // the header there — and pressing it must OPEN, never toggle shut.
               onOpenMcp={() => {
@@ -1725,7 +1783,14 @@ export function SessionViewPage() {
                   marginTop: mobile && headerFold.hidden ? headerHeight : undefined,
                 }}
               >
-                <div style={view.zoom === ZOOM_DEFAULT ? undefined : { zoom: `${view.zoom}%` }}>
+                <div
+                  style={
+                    {
+                      '--pill-room': pillRoom,
+                      ...(view.zoom === ZOOM_DEFAULT ? {} : { zoom: `${view.zoom}%` }),
+                    } as React.CSSProperties
+                  }
+                >
                   {/* Only the conversation, deliberately: the drawer below
                       renders the same `TurnList` over a SUBAGENT's transcript,
                       whose uuids are in that file and not in this session — a
@@ -1834,8 +1899,8 @@ export function SessionViewPage() {
               following={follow.following}
               toggle={follow.toggle}
               unseen={follow.unseen}
-              working={isWorking(liveInfo) || agentsWorking !== null}
-              workingWhat={isWorking(liveInfo) ? undefined : (agentsWorking ?? undefined)}
+              working={isWorking(liveInfo) || outstanding !== null}
+              workingWhat={isWorking(liveInfo) ? undefined : (outstandingWhat ?? undefined)}
               waiting={isWaiting(liveInfo) ? waitingSentence(liveInfo?.waitingFor ?? null) : undefined}
                   liftPx={pillLift}
                 />

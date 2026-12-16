@@ -1,5 +1,5 @@
 import type { LiveInfo, SessionSummary } from '@claude-history/shared';
-import { LIVE_BUSY, LIVE_STOPPED, LIVE_WAITING, unreadOf } from '@claude-history/shared';
+import { LIVE_BUSY, LIVE_STOPPED, LIVE_WAITING, runningTasks, type RunningTasks, unreadOf } from '@claude-history/shared';
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { useActiveSessions } from '../../api/useActiveSessions.ts';
@@ -26,6 +26,7 @@ export function SessionBadges({
   omitPinned = false,
   omitNews = false,
   live,
+  tasks,
 }: {
   session: SessionSummary;
   omitPr?: boolean;
@@ -51,6 +52,12 @@ export function SessionBadges({
    * now. Undefined means "use the summary"; null means "nothing is running".
    */
   live?: LiveInfo | null;
+  /**
+   * The background tasks still running, when the caller counts them from
+   * something fresher than the summary's enrichment — the session page again,
+   * whose working row says the same number a few lines below.
+   */
+  tasks?: RunningTasks;
 }) {
   const badges: ReactNode[] = [];
   const liveInfo = live === undefined ? session.live : live;
@@ -159,15 +166,33 @@ export function SessionBadges({
         </span>,
       );
     } else if (LIVE_STOPPED.includes(liveInfo.status)) {
+      // Two ways of being at rest, and telling them apart from the list is the
+      // point: one is over until somebody types, the other will go on by itself
+      // when what it left running reports. Still `idle` and not a state of its
+      // own — Claude has stopped and will take a prompt, and a task can be a dev
+      // server that never ends — but blue, the colour of what Claude sent out
+      // (the ⑂), with the ring the working badge turns.
+      const running = tasks ?? runningTasks(session.enrichment?.openTasks ?? [], { info: liveInfo, now: Date.now() });
+      const out = running.count > 0;
       badges.push(
         <span
           key="state"
-          title={`Open and idle${stateSince !== null ? `\nSince ${formatDateTime(stateSince)}` : ''}`}
-          className="inline-flex items-center gap-1 rounded bg-zinc-500/15 px-1.5 py-px text-[10px] font-semibold tracking-wide text-zinc-400 uppercase"
+          title={[
+            `Open and idle${out ? ', with work in the background: it goes on by itself when that reports' : ''}`,
+            ...(stateSince !== null ? [`Since ${formatDateTime(stateSince)}`] : []),
+            ...running.labels.map((l) => `• ${l}`),
+          ].join('\n')}
+          className={`inline-flex items-center gap-1 rounded px-1.5 py-px text-[10px] font-semibold tracking-wide uppercase ${
+            out ? 'bg-sky-500/15 text-sky-400' : 'bg-zinc-500/15 text-zinc-400'
+          }`}
         >
-          {/* A hollow dot: a process at rest, not absent. */}
-          <span className="size-1.5 rounded-full border-[1.5px] border-zinc-400" />
-          idle
+          {out ? (
+            <span className="size-2 animate-spin rounded-full border-[1.5px] border-sky-400/35 border-t-sky-400" />
+          ) : (
+            // A hollow dot: a process at rest, not absent.
+            <span className="size-1.5 rounded-full border-[1.5px] border-zinc-400" />
+          )}
+          {out ? `idle · ${running.count} ${running.count === 1 ? 'task' : 'tasks'}` : 'idle'}
           {stateSince !== null && (
             <span className="tabular-nums normal-case">{formatClock(Date.now() - stateSince)}</span>
           )}

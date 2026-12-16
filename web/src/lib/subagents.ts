@@ -240,6 +240,8 @@ export interface RunningAgents {
   ids: string;
   /** When the first of them was sent out (epoch ms) — the only clock this row can honestly show. */
   since: number | null;
+  /** What each one was sent to do, for the working row's hover. */
+  labels: string[];
 }
 
 export function runningAgents(rows: SubagentRow[], live: { sessionAlive: boolean; now: number }): RunningAgents {
@@ -249,5 +251,10 @@ export function runningAgents(rows: SubagentRow[], live: { sessionAlive: boolean
     const at = r.call?.timestamp ? Date.parse(r.call.timestamp) : NaN;
     if (!Number.isNaN(at) && (since === null || at < since)) since = at;
   }
-  return { count: out.length, ids: out.map((r) => r.meta.agentId).join(','), since };
+  return {
+    count: out.length,
+    ids: out.map((r) => r.meta.agentId).join(','),
+    since,
+    labels: out.map((r) => r.meta.description),
+  };
 }

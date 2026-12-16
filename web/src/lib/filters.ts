@@ -1,5 +1,5 @@
 import type { PriceTable, SessionSummary } from '@claude-history/shared';
-import { LIVE_BUSY, LIVE_STOPPED, LIVE_WAITING } from '@claude-history/shared';
+import { LIVE_BUSY, LIVE_STOPPED, LIVE_WAITING, runningTasks } from '@claude-history/shared';
 import { sessionCost } from './cost.ts';
 import { stateSinceOf } from './liveClock.ts';
 
@@ -239,10 +239,14 @@ function byStateSinceDesc(a: SessionSummary, b: SessionSummary): number {
   return (stateSinceOf(b.live) ?? 0) - (stateSinceOf(a.live) ?? 0);
 }
 
-const busyRank = (s: SessionSummary): number => (s.live?.status === LIVE_BUSY ? 0 : 1);
+/** Working, then at rest with something still running in the background, then at rest. */
+function activityRank(s: SessionSummary): number {
+  if (s.live?.status === LIVE_BUSY) return 0;
+  return runningTasks(s.enrichment?.openTasks ?? [], { info: s.live, now: Date.now() }).count > 0 ? 1 : 2;
+}
 
 function workingFirst(a: SessionSummary, b: SessionSummary): number {
-  return busyRank(a) - busyRank(b) || byStateSinceDesc(a, b);
+  return activityRank(a) - activityRank(b) || byStateSinceDesc(a, b);
 }
 
 /**
