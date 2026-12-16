@@ -263,8 +263,7 @@ body {
    honouring the preference would cost the state its only channel, and the user
    who set it would be the one left unable to tell a live turn from a dead one.
    The preference guards against decoration and against vestibular risk from
-   large travel; a 12 px ring is neither. It WAS answered once,
-   with the travel stripped and a breath of opacity left in its place, and on a
+   large travel; a 12 px ring is neither. It WAS answered once, with the travel stripped and a breath of opacity left in its place, and on a
    machine that really asks for it that read as "stopped" — the same failure, to
    the very person it was meant to serve. So the app now holds no rule on the
    matter at all: nothing anywhere reads that media query, and every spinner in

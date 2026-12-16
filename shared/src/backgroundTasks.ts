@@ -46,9 +46,11 @@ const isShell = (t: OpenTask): boolean => t.kind === 'command' || t.kind === 'mo
  * running, so with none counted there is one this conversation did not start —
  * an agent's, left running after it reported — and it is counted without a name.
  *
- * **The blind spot that is left**: an MCP task or a workflow stopped from the
- * CLI's own task list writes nothing at all, and no status covers its kind, so
- * it is counted until its process ends. Nothing on disk could say otherwise.
+ * **Two blind spots are left**, and nothing on disk could fill either. An MCP
+ * task or a workflow stopped from the CLI's own task list writes nothing at all,
+ * and no status covers its kind, so it is counted until its process ends. And
+ * `shell` says there is a command, never how many: an agent's leftover beside
+ * one of this conversation's own is not counted.
  *
  * Pure, and shared because the list, the header and the working row all say it.
  */

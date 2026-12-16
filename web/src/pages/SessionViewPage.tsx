@@ -1369,11 +1369,11 @@ export function SessionViewPage() {
        * are counted together.
        *
        * The row's off-turn mode: `Claude is working` would be false here — Claude
-       * is idle, and what it sent out is not. (Only a CLI that SAYS it stopped is
-       * called idle; one that writes no status may be mid-turn.) One clock only — since the first of them was sent out —
-       * because what has landed inside their transcripts is in THEIR drawers,
-       * and `activity` describes the parent's last turn, which is precisely the
-       * turn that already ended.
+       * is idle, and what it sent out is not. (Only a CLI that SAYS it stopped
+       * is called idle; one that writes no status may be mid-turn.) One clock
+       * only — since the first of them was sent out — because what has landed
+       * inside their transcripts is in THEIR drawers, and `activity` describes
+       * the parent's last turn, which is precisely the turn that already ended.
        */
       pending.length === 0 && outstanding !== null ? (
         <WorkingIndicator
