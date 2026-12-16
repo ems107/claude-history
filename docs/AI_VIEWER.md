@@ -1884,7 +1884,7 @@ end by waking the session back up. So the row ends in a count of each,
 
 - **In every mode.** A dialog on screen stops the turn and nothing it sent out,
   so the waiting row keeps the counts while its activity clocks stand down. And
-  once the turn is over the row stays, in its `idle` mode, for as long as either
+  once the turn is over the row stays (`offTurn`) for as long as either
   count is non-zero: `idle · ⑂ 2 subagents working · 1 task working · for 1 min
   8 s`.
 - **The counts look the same whatever the turn is doing**, so when it ends only
@@ -1892,7 +1892,9 @@ end by waking the session back up. So the row ends in a count of each,
   once — `1 task still working…`, larger, with a light sweeping through it — and
   the same fact changed size, wording and motion in the second the turn closed,
   which read as a different component. `idle` is the badge's own word, because
-  it is the badge's own fact: Claude has stopped and will take a prompt. The ring
+  it is the badge's own fact: Claude has stopped and will take a prompt — so only
+  a CLI that says so (`LIVE_STOPPED`) gets it, and one that writes no status
+  (`claude -p`) gets the counts without the word, since it may be mid-turn. The ring
   goes on turning, since something is still going, and gives up the accent,
   since it is not Claude.
 - **Counted by the page, not by the row**: `runningAgents` for the agents and
@@ -1918,7 +1920,7 @@ An agent's transcript is a conversation and gets watched like one, so the drawer
 
 - **`total` counts from the agent's own first line** (`turnActivity().startedAt`), and its hover says `Sent out` rather than `Turn started`. Nothing else could say when it began: there is no `<pid>.json` for an agent, and its first line IS its brief. It is also the one caller whose `since` IS that line, so the gap `turnClocks` measures is zero and `last input` never appears here — an agent is not asked anything by the user.
 - **Whether it is working is the page's answer**, not the drawer's — a report that has not come back, a CLI still alive, and a recent write. **Never the parent being mid-turn**: an agent outlives the turn that launched it, and gating on `busy` took the row away from an agent that was still writing. Where the silence says nothing the row is not drawn at all; the rule, its clock and its blind spot live with the panel.
-- **A turn can end with agents still out there**, or with background tasks, and the foot of the conversation says so in the same row, in its `idle` mode ([above](#what-the-turn-sent-out-counted-after-the-clocks)), with one clock, counting from when the first of them was sent out. `Claude is working…` there would be false — Claude is idle, and what it sent out is not. Its three other clocks are deliberately absent: what has landed inside those transcripts is in THEIR drawers, and the parent's `activity` describes the turn that just ended.
+- **A turn can end with agents still out there**, or with background tasks, and the foot of the conversation says so in the same row ([above](#what-the-turn-sent-out-counted-after-the-clocks)), with one clock, counting from when the first of them was sent out. `Claude is working…` there would be false — Claude is idle, and what it sent out is not. Its three other clocks are deliberately absent: what has landed inside those transcripts is in THEIR drawers, and the parent's `activity` describes the turn that just ended.
 - **The pill's corner is bought with bottom padding** (`pb-14`), and it still is now that the clocks no longer sit in it: the band the pill floats in (16 px off the foot plus its own 30) is emptied for whatever the transcript ends with — a bubble's corner, the working row, a fold strip. The conversation's foot buys the same corner with the `max()` over its column width, which only locates the pill for a column centred in the window; this one is a 44 rem panel pinned to the right edge, so it pads the bottom and not the sides.
 
 ## Verify

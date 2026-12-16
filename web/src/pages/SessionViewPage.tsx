@@ -2,6 +2,7 @@ import {
   askingFor,
   flipOf,
   LIVE_BUSY,
+  LIVE_STOPPED,
   LIVE_WAITING,
   MAX_STAT_PATHS,
   messageTally,
@@ -1369,14 +1370,20 @@ export function SessionViewPage() {
        * same shape — its notification is what wakes the session — so the two
        * are counted together.
        *
-       * The row's idle mode: `Claude is working` would be false here — Claude is
-       * idle, and what it sent out is not. One clock only — since the first of them was sent out —
+       * The row's off-turn mode: `Claude is working` would be false here — Claude
+       * is idle, and what it sent out is not. (Only a CLI that SAYS it stopped is
+       * called idle; one that writes no status may be mid-turn.) One clock only — since the first of them was sent out —
        * because what has landed inside their transcripts is in THEIR drawers,
        * and `activity` describes the parent's last turn, which is precisely the
        * turn that already ended.
        */
       pending.length === 0 && outstanding !== null ? (
-        <WorkingIndicator idle since={outstandingSince} outstanding={outstanding} clearsPill />
+        <WorkingIndicator
+          offTurn={LIVE_STOPPED.includes(liveInfo?.status ?? '') ? 'idle' : 'unknown'}
+          since={outstandingSince}
+          outstanding={outstanding}
+          clearsPill
+        />
       ) : undefined,
     [pending.length, liveInfo, activity, outstanding, outstandingSince],
   );

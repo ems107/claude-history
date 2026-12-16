@@ -142,8 +142,7 @@ export const NO_TASKS: RunningTasks = { count: 0, ids: '', since: null, labels: 
  *    under a NEW process, has none of the old one's either: a call made before
  *    `startedAt` (the pid file's own process start) belongs to a CLI that is
  *    dead. The new CLI does file a `stopped` notification for them, but several
- *    at once get ONE, naming them in prose under an id of its own (8 in one
- *    here), so the process is the test and not that notification.
+ *    at once get ONE, so the process is the test and not that notification.
  *  - **A `Monitor` timed out** (`expiresAt`). The CLI says so in an `<event>`
  *    ("Monitor expired after 1m 30s…") with NO `<status>`, the same shape as a
  *    monitor's ordinary events — so the clock is what ends it, not that line.

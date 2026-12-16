@@ -191,13 +191,13 @@ function Figure({ label, at, hint }: { label?: string; at: number; hint: string 
  * transcript instead. Rendered, this row always means "the turn is still open" —
  * still going, or blocked on the reader (`waitingFor`) — and every call site
  * already had to know which before drawing the rail it hangs on. The exception
- * is `idle`, which is the opposite claim and says so in its first word.
+ * is `offTurn`, where no turn is known to be open and only what it sent out is.
  */
 export function WorkingIndicator({
   since,
   activity = NO_ACTIVITY,
   startHint = 'Turn started',
-  idle = false,
+  offTurn,
   waitingFor,
   outstanding,
   clearsPill = false,
@@ -217,10 +217,14 @@ export function WorkingIndicator({
   /** What the `total` figure's hover says it counts from. */
   startHint?: string;
   /**
-   * The row's IDLE mode: the turn is over and something it sent out is not —
+   * No turn is known to be in flight and something one sent out still is —
    * agents and tasks outlive the turn, and their report is what wakes the
    * session back up. Both halves are news, so the row says both: `idle`, the
    * word the badge uses, and the counts in `outstanding`.
+   *
+   * `'unknown'` is a CLI that writes no status (`claude -p`, the SDK). It may
+   * well be mid-turn, so the row makes no claim about Claude either way: the
+   * counts and their clock, without the word.
    *
    * **The counts are the same element here as with a turn open**, so nothing
    * but the first word and the ring changes when the turn ends. They were a
@@ -232,7 +236,7 @@ export function WorkingIndicator({
    * `since` is when the first of them was sent out, and the only clock: the
    * others describe a turn that has already ended.
    */
-  idle?: boolean;
+  offTurn?: 'idle' | 'unknown';
   /**
    * The row's WAITING mode: a dialog is on screen and the turn is blocked on
    * the reader. Its PRESENCE is the switch — the CLI writes `waitingFor` as
@@ -345,7 +349,7 @@ export function WorkingIndicator({
         <span
           aria-hidden="true"
           className={`size-3 shrink-0 animate-spin rounded-full border-2 border-t-transparent ${
-            idle ? 'border-[var(--text-dim)]' : 'border-[var(--accent)]'
+            offTurn ? 'border-[var(--text-dim)]' : 'border-[var(--accent)]'
           }`}
         />
       )}
@@ -358,17 +362,17 @@ export function WorkingIndicator({
         {waiting ? (
           <span className="me-2 text-sm text-amber-300/90">{waitingSentence(waitingFor ?? null)}</span>
         ) : (
-          !idle && <span className="sr-only">{WORKING}</span>
+          !offTurn && <span className="sr-only">{WORKING}</span>
         )}
-        {idle && (
+        {offTurn && (
           <span className="text-xs tabular-nums">
-            <span title="The turn is over. What it sent out is still running, and wakes the session when it reports.">idle</span>
-            {counts !== null && (
+            {offTurn === 'idle' && (
               <>
+                <span title="The turn is over. What it sent out is still running, and wakes the session when it reports.">idle</span>
                 <Dot />
-                {counts}
               </>
             )}
+            {counts}
             {since !== null && (
               <span aria-hidden="true">
                 {' · '}
@@ -377,7 +381,7 @@ export function WorkingIndicator({
             )}
           </span>
         )}
-        {!idle && (total !== null || counts !== null) && (
+        {!offTurn && (total !== null || counts !== null) && (
           <span className="tabular-nums text-xs">
             {total !== null && (
               // Out of the announced text: a screen reader repeating the seconds
