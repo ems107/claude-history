@@ -340,15 +340,19 @@ export function WorkingIndicator({
           pill's own 12 px box. It replaced a wave of dots that read as a chat's
           "someone is typing", which is exactly what this is not. Waiting, the
           ring rests into the amber pulse of the list badge, inside the same
-          12 px slot so the row does not shift when the state flips. */}
+          12 px slot so the row does not shift when the state flips.
+          One pixel down, in both: the font draws its letters below the middle
+          of their own box, so a ring centred on the box sits visibly high. And
+          the words' box takes the figures' own size (`text-xs`), or its line is
+          measured with the page's 16 px and pushes them lower still. */}
       {waiting ? (
-        <span aria-hidden="true" className="flex size-3 shrink-0 items-center justify-center">
+        <span aria-hidden="true" className="flex size-3 shrink-0 translate-y-px items-center justify-center">
           <span className="size-2 animate-pulse rounded-full bg-amber-400" />
         </span>
       ) : (
         <span
           aria-hidden="true"
-          className={`size-3 shrink-0 animate-spin rounded-full border-2 border-t-transparent ${
+          className={`size-3 shrink-0 translate-y-px animate-spin rounded-full border-2 border-t-transparent ${
             offTurn ? 'border-[var(--text-dim)]' : 'border-[var(--accent)]'
           }`}
         />
@@ -358,7 +362,7 @@ export function WorkingIndicator({
           Claiming otherwise would be wrong for most of the time it shows.
           The waiting sentence is the one that is drawn, because a resting dot
           cannot name a cause, and in plain amber. */}
-      <div className="min-w-0 flex-1 leading-5">
+      <div className="min-w-0 flex-1 text-xs leading-5">
         {waiting ? (
           <span className="me-2 text-sm text-amber-300/90">{waitingSentence(waitingFor ?? null)}</span>
         ) : (
