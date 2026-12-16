@@ -1421,8 +1421,9 @@ export function SessionViewPage() {
    * or with nothing stuck there at all. Otherwise it is over the foot, lower
    * down. Then the same arithmetic the foot does: the pill's corner, less the
    * gutter the column leaves beside itself — none of it at the ordinary width,
-   * all of it on a phone, whose column is the window whatever width is saved. Divided by the zoom because it is spent INSIDE the zoomed
-   * box, and the pill is outside it.
+   * all of it on a phone, whose column is the window whatever width is saved.
+   * Divided by the zoom because it is spent INSIDE the zoomed box, and the pill
+   * is outside it.
    */
   const pillRoom =
     pillLift > 0 || follow.footerHeight === 0
