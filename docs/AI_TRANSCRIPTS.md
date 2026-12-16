@@ -177,7 +177,7 @@ They are **tool output wearing the user role**, so they follow the tool-output r
 
 | | Queued: it landed **with a turn in flight** | `user`: it landed **with the turn closed** |
 | --- | --- | --- |
-| the line | `attachment`, `attachment.type: queued_command`, `commandMode: "task-notification"` (120/120) | `user`, string content, `origin.kind: "task-notification"` (59/59) |
+| the line | `attachment`, `attachment.type: queued_command`, `commandMode: "task-notification"` (810/810, and nothing else carries it: `prompt` is a person's or an agent's hand-back) | `user`, string content, `origin.kind: "task-notification"` (59/59) |
 | `promptId` | **none at all** (116/116) | **its own, fresh** (59/59) |
 | `parentUuid` | a line from INSIDE the turn (a `tool_result`) | the line that CLOSED the turn — `turn_duration`, the last `assistant` on `end_turn` |
 | its stamp vs its parent's | **negative**, p50 −10 s | **positive**, p50 +78 s, up to 27 min |

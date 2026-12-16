@@ -1,6 +1,6 @@
 import type { OpenTask, OpenTaskKind } from '@claude-history/shared';
 import { isRec, num, str, type RawLine } from './jsonl.ts';
-import { injectedOrigin, parseNotification, queuedByHuman, queuedText } from './summarizer.ts';
+import { injectedOrigin, parseNotification, queuedText } from './summarizer.ts';
 
 /**
  * How an MCP call that outlived its wait says it was moved to the background:
@@ -110,17 +110,20 @@ export function taskReader(): { read(o: RawLine): void; open(): OpenTask[] } {
     });
   };
 
-  /** A notification, in either envelope it comes in: waking the session, or queued while it worked. */
+  /**
+   * A notification, in either envelope it comes in: waking the session, or
+   * queued while it worked. Each envelope says what it carries, and that is asked
+   * rather than the text searched for the tag: a prompt or an agent's report that
+   * merely QUOTES a notification would end a task that is still running.
+   */
   const notice = (o: RawLine): void => {
     let text: string | null = null;
     if (o.type === 'attachment') {
-      if (isRec(o.attachment) && o.attachment.type === 'queued_command' && queuedByHuman(o) === null) {
-        text = queuedText(o.attachment.prompt);
-      }
+      if (isRec(o.attachment) && o.attachment.commandMode === NOTIFICATION) text = queuedText(o.attachment.prompt);
     } else if (injectedOrigin(o) === NOTIFICATION && isRec(o.message)) {
       text = str(o.message.content);
     }
-    if (!text?.includes(`<${NOTIFICATION}>`)) return;
+    if (!text) return;
     const { taskId, status } = parseNotification(text);
     if (taskId && status) ended.add(taskId);
   };
