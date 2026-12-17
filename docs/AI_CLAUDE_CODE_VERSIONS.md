@@ -61,6 +61,7 @@ Every `pending` item, and every `implement` whose commit is not linked yet, grou
 - [2.1.339 — the live output of a running background command](#21339) — implement
 - [2.1.327 — say where a transcript has a hole](#21327) — implement
 - [2.1.334 — lists of records drawn as a table](#21334) — implement
+- [2.1.336 — links and paths you can click in the embedded terminal](#21336) — implement
 
 **To measure**
 
@@ -75,8 +76,6 @@ Every `pending` item, and every `implement` whose commit is not linked yet, grou
 
 - [2.1.332 — compaction summaries counted as prompts](#21332): left alone deliberately before; the CLI fixing its own copy is the reason to ask again
 - [2.1.330 — the Stats page's days in local time](#21330)
-- [2.1.336 — links and paths you can click in the embedded terminal](#21336)
-- [2.1.323 — `CLAUDE_CODE_RESUME_HINT_COMMAND`](#21323)
 - [2.1.319 — a "safe unattended" start](#21319)
 - [2.1.318 — say when the sign-in ends](#21318)
 - [2.1.317 — resume with the session's own flags](#21317)
@@ -201,7 +200,7 @@ Every `pending` item, and every `implement` whose commit is not linked yet, grou
 
 182 bullets, 88 for other surfaces.
 
-- **[pending · idea]** **To decide: links and paths you can click in the embedded terminal.** "Added clickable file names and labelled links in Claude Code Desktop's terminal". Today xterm draws nothing as a link, with one exception: a link the CLI sends with OSC 8 opens in a new tab after the browser's own `confirm()` ("WARNING: This link could potentially be dangerous"), xterm's default when no `linkHandler` is set. This would add the rest:
+- **[implement · idea]** **Links and paths you can click in the embedded terminal.** "Added clickable file names and labelled links in Claude Code Desktop's terminal". Today xterm draws nothing as a link, with one exception: a link the CLI sends with OSC 8 opens in a new tab after the browser's own `confirm()` ("WARNING: This link could potentially be dangerous"), xterm's default when no `linkHandler` is set. This would add the rest:
   - a plain URL opens;
   - a path, with or without a line, opens in the app's file column;
   - an OSC 8 link opens without the warning.
@@ -332,7 +331,7 @@ Every `pending` item, and every `implement` whose commit is not linked yet, grou
 294 bullets, 43 for other surfaces.
 
 - **[not applicable · reads]** **Code Mode** ("Claude writes JavaScript to call its tools", a `REPL` tool in the 2.1.352 bundle). A script's calls are probably not `tool_use` blocks of their own, and every reader here keys on those: the diffs, the Changed panel, background tasks, the agent join. It is opt-in and off on this machine, with 0 calls in the corpus. Revisit the day it is turned on (2.1.325–2.1.340 widened it).
-- **[pending · idea]** **To decide: `CLAUDE_CODE_RESUME_HINT_COMMAND`.** "A program that starts Claude Code can set [it] to have the exit hint name its own resume command". When the CLI in an embedded terminal exits, its last screen says "Resume this session with: `claude --resume <id>`", a command for a shell this terminal does not have. The app would set the variable when it starts the CLI, so the hint names the way back here instead: the session's address, or the button that restarts the terminal.
+- **[not applicable · idea]** `CLAUDE_CODE_RESUME_HINT_COMMAND`, not chosen by the user. "A program that starts Claude Code can set [it] to have the exit hint name its own resume command". When the CLI in an embedded terminal exits, its last screen says "Resume this session with: `claude --resume <id>`", a command for a shell this terminal does not have. The app would set the variable when it starts the CLI, so the hint names the way back here instead: the session's address, or the button that restarts the terminal.
 - **[pending · reads]** **To measure: a transcript can now shrink in an ordinary session.** "Fixed a case where part of a saved session could be lost on NFS or FUSE file systems when Claude Code discarded a reply". The 2.1.352 bundle holds "Skipping tombstone removal: the row stays in the session file. It is outside the last 64 KiB". So a discarded reply is cut from the end of the file, where [Transcripts](AI_TRANSCRIPTS.md#files-and-directories) says only the opt-in GC rewrites one. `core/index.ts` copes with a smaller file. `core/requestBodies.ts` starts over only when the file is smaller than what it has read, so one that shrinks and grows past that point between two reads keeps stale offsets.
 - **[implement · idea]** A refused call "now shows 'Not run · rejected'", and a stopped one "says no result was recorded". This extends [2.1.303](#21303). With [2.1.335](#21335), [2.1.334](#21334) and [2.1.348](#21348), it says why a call did not run or failed, and tells a call refused before it ran from one stopped midway. With [2.1.314](#21314), it adds a "Recently blocked" list across all sessions.
 - **[implement · idea]** The messages a session may send the others without a prompt go "from about 20 to 100,000". This extends [2.1.276](#21276): real messages between sessions, the fixture that item lacked, become likely.
