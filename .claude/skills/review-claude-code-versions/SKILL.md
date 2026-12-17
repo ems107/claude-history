@@ -62,6 +62,8 @@ Every shape it lists was written by no older version here. For each one:
 
 Only for what is still unclear: the official docs (the `claude-code-guide` subagent), or the CLI bundle itself, as the area docs already do when they cite a version ("read out of the 2.1.239 binary"). Never as the first source; it is the slowest one.
 
+Since 2.1.339 the binaries are compiled ahead of time (`~/.local/share/claude/versions/<version>`): `rg -a` still finds the strings in them — messages, field names, regexes, wording a reader matches — but the code that uses them can no longer be read. A rule that needs the code, such as how a path is derived, is measured on the corpus instead. That is how the temp folder's names were found in the 2.1.314–2.1.352 round.
+
 ## 6. Decide with the user
 
 Propose a decision for every candidate, with its reason, grouped by area. Anything `tolerate` must have been checked — say against which session. **`implement` needs the user's explicit yes**; without it the item is `pending`. Breakages go first, and are said plainly; then the ideas, each with what the app would do and roughly what it costs, so the user can pick.
@@ -71,6 +73,6 @@ Propose a decision for every candidate, with its reason, grouped by area. Anythi
 - One `## X.Y.Z` section per published version in the range, **newest first, above the previous top**. A version with nothing in it still gets its heading and one line: how many bullets it had, and that none reaches this app.
 - Item format and vocabulary as in the register. An item about something that keeps changing across versions lives in the version where it first appeared; later versions link back to it rather than restating it.
 - A fact discovered on the way — a new line type, a new field and what it means — goes to its area doc, and the item links there.
-- Every `pending` item and every `implement` not yet landed gets a link under Open decisions, in its group — *To fix*, *To build* or *To measure* — and every one this round settles leaves it.
+- Every `pending` item and every `implement` not yet landed gets a link under Open decisions, in its group — *To fix*, *To build*, *To measure*, or *To decide* for a choice that is the user's and was not made in the round — and every one this round settles leaves it. A later version that extends an open item is written in its own entry, and the item's line under Open decisions names it ("extended by …").
 - One row in Rounds: date, range, installed version, unpublished numbers skipped, and any gap in the corpus (`corpus-shapes.mjs` prints the versions it has lines for).
 - Check that the published versions in the range and the new `## X.Y.Z` headings match one to one, then commit.
