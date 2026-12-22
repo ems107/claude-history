@@ -34,7 +34,7 @@ import { buildToolCallIndex } from '../lib/toolCalls.ts';
 import { isFromTerminal } from '../lib/terminalPrefs.ts';
 import { turnActivity } from '../lib/turnActivity.ts';
 import { useInspector } from '../lib/inspector.ts';
-import { useBackDismiss, useHideOnScroll, useIsMobile, useIsShort, useIsTyping, useMedia } from '../lib/mobile.ts';
+import { useBackDismiss, useCramped, useHideOnScroll, useIsMobile, useIsTyping } from '../lib/mobile.ts';
 import { useColumnWidth, useSideLayout } from '../lib/sideColumns.ts';
 import { useReadingPrefs } from '../lib/readingPrefs.ts';
 import { useViewPrefs, WIDTH_FULL, ZOOM_DEFAULT } from '../lib/viewPrefs.ts';
@@ -320,6 +320,8 @@ export function SessionViewPage() {
    * that. It stays out of the URL: it is a gesture, not part of the link.
    */
   const [jumpNonce, setJumpNonce] = useState(0);
+  /** The jumps of the conversation alone: `jumpNonce` counts a subagent's as well. */
+  const [jumps, setJumps] = useState(0);
   // Memoised on the querystring so the identity is stable: the viewer's deep-link
   // effect must fire for the link, not for a re-render.
   const highlight = useMemo(() => parseHighlight(searchParams), [searchParams]);
@@ -417,6 +419,7 @@ export function SessionViewPage() {
         { replace: true },
       );
       setJumpNonce((n) => n + 1);
+      setJumps((n) => n + 1);
     },
     [setSearchParams],
   );
@@ -1022,8 +1025,7 @@ export function SessionViewPage() {
    * before would arrive folded over a conversation scrolled to 0, with the
    * strip below it standing empty because there is nothing above to fill it.
    */
-  const landscape = useMedia('(orientation: landscape)');
-  const short = useIsShort();
+  const cramped = useCramped();
   const revealHeader = headerFold.reveal;
   useEffect(() => {
     revealHeader();
@@ -1036,18 +1038,12 @@ export function SessionViewPage() {
    * goes, and comes back when the keyboard does.
    */
   const typing = useIsTyping();
-  /**
-   * The header, folded away: read past, on a phone, or in the way of a terminal
-   * in a window that is short and wider than it is tall. That is a phone on its
-   * side, or a small one with its keyboard up, where two headers would leave the
-   * terminal hardly any rows.
-   */
-  const headerAway = terminalLayout.full ? short && landscape : mobile && headerFold.hidden;
-  /** How many times the find bar was opened: the terminal makes way for it. */
-  const [finds, setFinds] = useState(0);
-  useEffect(() => {
-    if (finder.isOpen) setFinds((n) => n + 1);
-  }, [finder.isOpen]);
+  /** Something in the header is being typed into: the session's name. */
+  const [headerTyping, setHeaderTyping] = useState(false);
+  /** The header, folded away: read past, on a phone, or in the way of a terminal. */
+  const headerAway = terminalLayout.full ? cramped && !headerTyping : mobile && headerFold.hidden;
+  /** Changes whenever the page goes to something in the conversation ([useGiveWay]). */
+  const lookingAt = `${msg ?? ''} ${tool ?? ''} ${String(jumps)} ${String(finder.asked)}`;
 
   /** Written by CLI 2.1.303 or later: its replies know the request they answered. */
   const hasRequests = useMemo(
@@ -1180,7 +1176,9 @@ export function SessionViewPage() {
       else if (revFileParam) closeRevisionFile();
       else if (inspector.open !== null) inspector.close();
       else if (finder.isOpen) finder.close();
-      else navigate(-1);
+      // Over a terminal that fills the page it is one keystroke away from being
+      // the CLI's, where it cancels a turn: it must not leave the session.
+      else if (!terminalLayout.full) navigate(-1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1196,6 +1194,7 @@ export function SessionViewPage() {
     inspector,
     finder.isOpen,
     finder.close,
+    terminalLayout.full,
     navigate,
   ]);
 
@@ -1575,7 +1574,7 @@ export function SessionViewPage() {
           />
         );
       case 'shells':
-        return <ShellsPanel state={shells} />;
+        return <ShellsPanel state={shells} yieldTo={lookingAt} />;
       case 'plan':
         return (
           <PlanPanel
@@ -1709,7 +1708,11 @@ export function SessionViewPage() {
             // Anything that opens while it is tucked away — the title editor,
             // the ⋮ sheet — needs it back, and the sheet is `fixed` so only the
             // first of those would have been off screen.
-            onFocusCapture={() => headerFold.reveal()}
+            onFocusCapture={(e) => {
+              headerFold.reveal();
+              setHeaderTyping(e.target instanceof HTMLInputElement);
+            }}
+            onBlurCapture={() => setHeaderTyping(false)}
           >
             <SessionHeader
               detail={session}
@@ -1946,7 +1949,7 @@ export function SessionViewPage() {
                         autoFocus={handedOver}
                         onLayout={onTerminalLayout}
                         live={liveInfo}
-                        yieldTo={`${msg ?? ''} ${tool ?? ''} ${String(jumpNonce)} ${String(finds)}`}
+                        yieldTo={lookingAt}
                       />
                     ) : (
                       <Composer

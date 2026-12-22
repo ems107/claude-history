@@ -4,7 +4,7 @@ import type { ShellsState } from '../../api/useShells.ts';
 import { useIsMobile } from '../../lib/mobile.ts';
 import { TERMINAL_FONT_MAX, TERMINAL_FONT_MIN } from '../../lib/terminalPrefs.ts';
 import { actionClass } from '../controlClass.ts';
-import { PasteBox, SHIFT_ENTER_WIN32, TerminalKeys, useTerminalScreen } from './terminalScreen.tsx';
+import { PasteBox, SHIFT_ENTER_WIN32, TerminalKeys, useGiveWay, useTerminalScreen } from './terminalScreen.tsx';
 
 /**
  * The PowerShells of this session: the ones a message's `Run` opened and the
@@ -14,7 +14,14 @@ import { PasteBox, SHIFT_ENTER_WIN32, TerminalKeys, useTerminalScreen } from './
  * shells are the server's, and end when they are closed, when somebody types
  * `exit`, or with the server.
  */
-export function ShellsPanel({ state }: { state: ShellsState }) {
+export function ShellsPanel({
+  state,
+  yieldTo,
+}: {
+  state: ShellsState;
+  /** Changes when the page goes to something in the conversation. See [useGiveWay]. */
+  yieldTo: string;
+}) {
   const { shells, blockedReason, selected, select, open, opening, close, error, refresh, focusRequest, focusTaken } = state;
   return (
     <div className="flex h-full flex-col gap-2 p-2">
@@ -56,7 +63,7 @@ export function ShellsPanel({ state }: { state: ShellsState }) {
         </div>
       )}
       {selected ? (
-        <ShellView key={selected.id} shell={selected} focusRequest={focusRequest?.id === selected.id ? focusRequest : null} onFocusTaken={focusTaken} onStale={refresh} />
+        <ShellView key={selected.id} shell={selected} focusRequest={focusRequest?.id === selected.id ? focusRequest : null} onFocusTaken={focusTaken} onStale={refresh} yieldTo={yieldTo} />
       ) : (
         !opening && (
           <p className="text-xs text-[var(--text-dim)]">
@@ -131,16 +138,19 @@ function ShellView({
   focusRequest,
   onFocusTaken,
   onStale,
+  yieldTo,
 }: {
   shell: ShellInfo;
   focusRequest: ShellsState['focusRequest'];
   onFocusTaken: () => void;
   onStale: () => void;
+  yieldTo: string;
 }) {
   const mobile = useIsMobile();
   const [asked, setFull] = useState(false);
   /** Filling the page. The panel is all of it on a phone already. */
   const full = asked && !mobile;
+  useGiveWay(yieldTo, () => setFull(false));
   const [pasting, setPasting] = useState(false);
   // Its own, and not the panel's: the socket clears it whenever it opens, which
   // would wipe out why the last `Run` was refused.

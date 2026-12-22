@@ -16,7 +16,7 @@ import {
 import { BlockedBar } from './BlockedBar.tsx';
 import { PILL_CORNER_PX } from './FollowBottom.tsx';
 import { StartTerminalFooter, TerminalFooter } from './TerminalFooter.tsx';
-import { PasteBox, SHIFT_ENTER_KITTY, TerminalKeys, useTerminalScreen } from './terminalScreen.tsx';
+import { PasteBox, SHIFT_ENTER_KITTY, TerminalKeys, useGiveWay, useTerminalScreen } from './terminalScreen.tsx';
 
 /**
  * A long path with its middle taken out, rather than its end.
@@ -90,11 +90,7 @@ export function SessionTerminal({
   onLayout,
   /** What Claude is doing, for the footer a phone draws. `/new` has nothing to say yet. */
   live = null,
-  /**
-   * Changes when the page goes to something in the conversation. The terminal is
-   * drawn over it, so it stops filling the page: otherwise a link in one of the
-   * panels beside it would go somewhere nobody can see.
-   */
+  /** Changes when the page goes to something in the conversation. See [useGiveWay]. */
   yieldTo,
 }: {
   sessionId: string;
@@ -209,6 +205,8 @@ export function SessionTerminal({
     if (firstSession.current === sessionId) return;
     firstSession.current = sessionId;
     setMinimised(true);
+    setFull(false);
+    setBackToBar(false);
     setPinned(false);
   }, [sessionId]);
   const [error, setError] = useState<string | null>(null);
@@ -678,12 +676,9 @@ export function SessionTerminal({
   }, [mobile, backToBar]);
   // What Android's Back calls. See the registration far above.
   leaveFullRef.current = leaveFull;
-  const yieldedTo = useRef(yieldTo);
-  useEffect(() => {
-    if (yieldedTo.current === yieldTo) return;
-    yieldedTo.current = yieldTo;
+  useGiveWay(yieldTo, () => {
     if (fullNow) leaveFull();
-  }, [yieldTo, fullNow, leaveFull]);
+  });
 
   // What went WRONG, and nothing else: a `blocked` session takes the place of
   // the start bar instead ([BlockedBar]), because a greyed-out button with a

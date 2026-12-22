@@ -1255,7 +1255,8 @@ The bar under it is **Sessions · Stats · New · Git · More**, with no Setting
 
 - Open, it must start exactly where the session's header ends and reach both edges and the foot; maximised on a desktop, it must stop at the rail. `[data-conversation-scroller]` has the same box, and `scrollTop` is the same before and after.
 - **Over it**: the header's menus, a phone's ⋮ sheet and the panel it opens (`document.elementFromPoint`), and Back closes them one at a time, the terminal last, leaving no marker (`history.state.chSheet`). Hide it with the footer after opening and closing a panel: no marker either.
-- **It gives way**: open Find, or press *go to message* in a panel, and the conversation must be on screen.
+- **It gives way**: open Find, go to the next match with Find already open, or press *go to message* in a panel, and the conversation must be on screen. A maximised PowerShell does the same. Opening a subagent asks for nothing in the conversation, so the terminal stays.
+- **What is above it works**: rename the session from the ⋮ at 360 × 640, make the window 360 × 330, which is the keyboard coming up, and the box must still be on screen. With the focus on the rail and no panel open, Escape must not leave the session.
 - Maximise a PowerShell from the *Shells* panel: up to the rail, and back to its own width.
 - On a phone turned on its side it stays full, Back puts it away, and upright again it is full or away as it was left.
 

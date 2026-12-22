@@ -396,6 +396,22 @@ export interface TerminalScreenOptions {
   onStale: () => void;
 }
 
+/**
+ * Stop filling the page when it goes to something in the conversation, which a
+ * terminal that fills it covers: a link in a panel, the find bar. `to` changes
+ * every time that happens.
+ */
+export function useGiveWay(to: string | undefined, giveWay: () => void) {
+  const last = useRef(to);
+  const latest = useRef(giveWay);
+  latest.current = giveWay;
+  useEffect(() => {
+    if (last.current === to) return;
+    last.current = to;
+    latest.current();
+  }, [to]);
+}
+
 export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter, onError, onStale }: TerminalScreenOptions) {
   // Through a ref: a parent that passes a new closure per render must not cost a
   // new socket per render.

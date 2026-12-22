@@ -41,6 +41,17 @@ export const MOBILE_QUERY = '(width < 48rem)';
 const SHORT_QUERY = '(height < 500px)';
 
 /**
+ * Too low for a page's header to stay above a terminal: short, and wider than
+ * tall. That is a phone on its side, or a small one with its keyboard up. A big
+ * one with its keyboard up is short too, but still upright, and has the rows.
+ */
+export function useCramped(): boolean {
+  const short = useIsShort();
+  const landscape = useMedia('(orientation: landscape)');
+  return short && landscape;
+}
+
+/**
  * One subscriber per query, for the life of the module.
  *
  * `useSyncExternalStore` compares the function it was given by IDENTITY and
