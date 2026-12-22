@@ -20,6 +20,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import { api } from '../api/client.ts';
 import { useNotifications } from '../api/useNotifications.ts';
 import { useReadMarks } from '../api/useReadMarks.ts';
+import { useShells } from '../api/useShells.ts';
 import { draftSessionDetail } from '../lib/draftSession.ts';
 import { FILE_PARAM, type FileRef, formatFileRef, normalisePath, parseFileRef } from '../lib/fileRefs.ts';
 import { collectMentionedFiles, filterMentions } from '../lib/mentionedFiles.ts';
@@ -57,6 +58,8 @@ import { SessionHeader } from '../components/viewer/SessionHeader.tsx';
 import { SessionSheetSections } from '../components/viewer/SessionSheetSections.tsx';
 import { SideColumn } from '../components/viewer/SideColumn.tsx';
 import { SessionTerminal } from '../components/viewer/SessionTerminal.tsx';
+import { ShellsPanel } from '../components/viewer/ShellsPanel.tsx';
+import { type RunCode, RunCodeContext } from '../components/viewer/RunCodeContext.ts';
 import { MessageLinkContext } from '../components/viewer/MessageLinkContext.ts';
 import { StarContext, type StarContextValue } from '../components/viewer/StarContext.ts';
 import { SubagentContext, type SubagentContextValue } from '../components/viewer/SubagentContext.ts';
@@ -1031,12 +1034,15 @@ export function SessionViewPage() {
     [session?.turns],
   );
 
+  const shells = useShells(id);
+
   /**
    * Which panel is open beside the conversation. Declared here because the
    * counts it needs are the last of them to be worked out, and read by the
    * Escape unwind just below.
    */
   const inspector = useInspector({
+    shellCount: shells.shells.length,
     planCount,
     planUnsent,
     projectFolder: filesRoot.data ? filesRoot.data.exists && filesRoot.data.isDirectory : null,
@@ -1056,6 +1062,19 @@ export function SessionViewPage() {
     hasLineage: !!session && (session.ancestry.forkedFrom !== null || session.ancestry.descendants.length > 0),
     agents: { open: agentsOpen, toggle: toggleAgents, close: closeAgents },
   });
+
+  // Through a ref, so the context never changes under a memoised `TurnList`:
+  // `inspector` is a new object whenever a count in the rail moves.
+  const showPanel = useRef(inspector.show);
+  showPanel.current = inspector.show;
+  const openShell = shells.open;
+  const runCode = useCallback<RunCode>(
+    (block) => {
+      showPanel.current('shells');
+      openShell(block);
+    },
+    [openShell],
+  );
 
   /**
    * The column that opens beside the session — a subagent's transcript, or the
@@ -1533,6 +1552,8 @@ export function SessionViewPage() {
             drivers={session.costDrivers}
           />
         );
+      case 'shells':
+        return <ShellsPanel state={shells} />;
       case 'plan':
         return (
           <PlanPanel
@@ -1823,29 +1844,31 @@ export function SessionViewPage() {
                       requests are in its own file, and not wired yet. */}
                   <MessageLinkContext value={messageLink}>
                     <StarContext value={starContext}>
-                      <RequestContext value={openRequest}>
-                        <TurnList
-                          // Keyed on the session: what the user unfolded here must not
-                          // carry over to the next session's segments and turns.
-                          key={id}
-                          turns={session.turns}
-                          requests={session.requests}
-                          showThinking={showThinking}
-                          expandTools={expandTools}
-                          fold={fold}
-                          expandSegments={expandSegments}
-                          scrollToUuid={anchorUuid}
-                          scrollToTool={anchorTool}
-                          jumpNonce={jumpNonce}
-                          highlight={highlight}
-                          find={finder.find}
-                          onFindMarks={finder.onFindMarks}
-                          onOpenAgent={openAgent}
-                          footer={workingFooter}
-                          lastTurnInFlight={isWorking(liveInfo) || isWaiting(liveInfo)}
-                          pending={pendingTurns}
-                        />
-                      </RequestContext>
+                      <RunCodeContext value={runCode}>
+                        <RequestContext value={openRequest}>
+                          <TurnList
+                            // Keyed on the session: what the user unfolded here must not
+                            // carry over to the next session's segments and turns.
+                            key={id}
+                            turns={session.turns}
+                            requests={session.requests}
+                            showThinking={showThinking}
+                            expandTools={expandTools}
+                            fold={fold}
+                            expandSegments={expandSegments}
+                            scrollToUuid={anchorUuid}
+                            scrollToTool={anchorTool}
+                            jumpNonce={jumpNonce}
+                            highlight={highlight}
+                            find={finder.find}
+                            onFindMarks={finder.onFindMarks}
+                            onOpenAgent={openAgent}
+                            footer={workingFooter}
+                            lastTurnInFlight={isWorking(liveInfo) || isWaiting(liveInfo)}
+                            pending={pendingTurns}
+                          />
+                        </RequestContext>
+                      </RunCodeContext>
                     </StarContext>
                   </MessageLinkContext>
                   {session.turns.length === 0 && pending.length === 0 && (

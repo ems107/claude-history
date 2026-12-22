@@ -37,6 +37,7 @@ import { registerSessionRoutes } from './routes/sessions.ts';
 import { registerStarRoutes } from './routes/stars.ts';
 import { registerRequestRoutes } from './routes/requests.ts';
 import { registerSubagentRoutes } from './routes/subagents.ts';
+import { registerShellRoutes } from './routes/shells.ts';
 import { registerTerminalRoutes } from './routes/terminal.ts';
 import { registerBashEditDiffSettingRoutes } from './routes/bashEditDiffSetting.ts';
 import { registerThinkingSettingRoutes } from './routes/thinkingSetting.ts';
@@ -186,6 +187,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   registerResumeRoutes(app, ctx);
   registerChatRoutes(app, ctx);
   registerTerminalRoutes(app, ctx);
+  registerShellRoutes(app, ctx);
   registerElevatedTerminalRoutes(app, ctx);
   registerUpdateRoutes(app, ctx);
   registerSettingsRoutes(app, ctx);

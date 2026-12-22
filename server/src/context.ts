@@ -10,6 +10,7 @@ import type { ReadMarksService } from './core/readMarks.ts';
 import type { SearchService } from './core/search.ts';
 import type { SessionChatService } from './core/sessionChat.ts';
 import type { SessionTerminalService } from './core/sessionTerminal.ts';
+import type { ShellService } from './core/shells.ts';
 import type { UpdateService } from './core/updates.ts';
 import type { UsageService } from './core/usage.ts';
 
@@ -34,6 +35,8 @@ export interface AppContext {
   readMarks: ReadMarksService;
   /** The embedded terminals — the other half of `chatMode`. */
   terminals: SessionTerminalService;
+  /** The PowerShells opened from a session's panel or by running a block of a message. */
+  shells: ShellService;
   /** The elevated host behind administrator terminals, and the task that starts it. */
   elevated: ElevatedHost;
   /** The GIT tab: the repositories it knows, their locks and the command panel. */

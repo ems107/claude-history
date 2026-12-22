@@ -242,6 +242,17 @@ export function SessionBadges({
       </span>,
     );
   }
+  const shells = active.data?.shells.filter((s) => s.sessionId === session.id).length ?? 0;
+  if (shells > 0) {
+    badges.push(
+      <Badge
+        key="shells"
+        label={shells === 1 ? 'shell' : `${shells} shells`}
+        title={`${shells} PowerShell${shells === 1 ? '' : 's'} of this session still open in this app`}
+        className="bg-sky-500/15 text-sky-400"
+      />,
+    );
+  }
   if (!omitPr && session.enrichment && session.enrichment.prLinks.length > 0) {
     badges.push(
       <Badge

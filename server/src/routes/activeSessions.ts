@@ -18,6 +18,7 @@ const log = createLogger('server');
 export function registerActiveSessionRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/api/active-sessions', async (): Promise<ActiveSessionsResponse> => ({
     sessions: activeAppSessions(ctx),
+    shells: ctx.shells.running(),
     max: ctx.index.getSettings().maxActiveSessions,
   }));
 
@@ -28,11 +29,19 @@ export function registerActiveSessionRoutes(app: FastifyInstance, ctx: AppContex
    *
    * Answers with what is left, which is normally nothing — a CLI that refuses to
    * die is a fact the caller has to be able to see rather than a silent success.
+   *
+   * PowerShells go only when the refusal listed them: clearing the cache has no
+   * business ending a build.
    */
-  app.post('/api/active-sessions/close', async (): Promise<ActiveSessionsResponse> => {
+  app.post<{ Body?: { shells?: boolean } }>('/api/active-sessions/close', async (request): Promise<ActiveSessionsResponse> => {
     const before = activeAppSessions(ctx);
     log.info(`closing ${before.length} session(s) the app is running, asked from the UI`);
     await closeActiveAppSessions(ctx);
-    return { sessions: activeAppSessions(ctx), max: ctx.index.getSettings().maxActiveSessions };
+    if (request.body?.shells === true) ctx.shells.closeAll();
+    return {
+      sessions: activeAppSessions(ctx),
+      shells: ctx.shells.running(),
+      max: ctx.index.getSettings().maxActiveSessions,
+    };
   });
 }

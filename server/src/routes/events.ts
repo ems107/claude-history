@@ -51,6 +51,7 @@ export function registerEventRoutes(app: FastifyInstance, ctx: AppContext): void
       }, GIT_THROTTLE_MS);
     };
     const onTerminal = (id: string) => send({ type: 'terminal-changed', id });
+    const onShells = (sessionId: string) => send({ type: 'shells-changed', sessionId });
     const onStars = () => send({ type: 'stars-changed' });
     const onPlanReviews = (sessionId: string) => send({ type: 'plan-reviews-changed', sessionId });
     const onFileReviews = (sessionId: string) => send({ type: 'file-reviews-changed', sessionId });
@@ -83,6 +84,7 @@ export function registerEventRoutes(app: FastifyInstance, ctx: AppContext): void
     ctx.updates.events.on('update-status', onUpdateStatus);
     ctx.chat.events.on('chat-changed', onChat);
     ctx.terminals.events.on('terminal-changed', onTerminal);
+    ctx.shells.events.on('shells-changed', onShells);
     ctx.notifications.events.on('notifications-changed', onNotifications);
     ctx.readMarks.events.on('read-marks-changed', onReadMarks);
     ctx.git.events.on('command', onGitCommand);
@@ -111,6 +113,7 @@ export function registerEventRoutes(app: FastifyInstance, ctx: AppContext): void
       ctx.updates.events.off('update-status', onUpdateStatus);
       ctx.chat.events.off('chat-changed', onChat);
       ctx.terminals.events.off('terminal-changed', onTerminal);
+      ctx.shells.events.off('shells-changed', onShells);
       ctx.notifications.events.off('notifications-changed', onNotifications);
       ctx.readMarks.events.off('read-marks-changed', onReadMarks);
     });

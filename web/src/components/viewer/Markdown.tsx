@@ -6,6 +6,7 @@ import { copyPlain } from '../../lib/clipboard.ts';
 import { parseFileRef, rangeFromLabel } from '../../lib/fileRefs.ts';
 import { useFileRefs } from './FileRefContext.ts';
 import { FileLink } from './FileRefLink.tsx';
+import { useRunCode } from './RunCodeContext.ts';
 import 'highlight.js/styles/github-dark.css';
 
 /**
@@ -30,13 +31,16 @@ const urlTransform: UrlTransform = (url, key, node) =>
 const InPre = createContext(false);
 
 /**
- * Whether a fenced block wears a bar. Off by default, and turned on for the
- * assistant's own messages alone (`Turn`) — the same contract `StarContext`
+ * The message whose fenced blocks wear a bar, or null for no bar. Off by
+ * default, and turned on for the assistant's own messages alone (`Turn`) — the same contract `StarContext`
  * states: no provider, no button. A plan, a subagent's report, a compaction
  * summary and the release notes all render through here too, and none of them
  * asked for one.
  */
-const CodeBar = createContext(false);
+const CodeBar = createContext<string | null>(null);
+
+/** What a fence is labelled when it is PowerShell, which is the one language `Run` is offered for. */
+const POWERSHELL_FENCES = ['powershell', 'pwsh', 'ps1', 'ps'];
 
 /** How long the button says it worked, as everywhere else in the app. */
 const FLASH_MS = 1500;
@@ -61,8 +65,8 @@ function fenceLanguage(node: unknown): string | null {
 }
 
 /**
- * The bar over a fenced block in an answer: what it is written in, and the
- * button that copies it.
+ * The bar over a fenced block in an answer: what it is written in, the button
+ * that copies it and, over PowerShell, the two that run it.
  *
  * Fixed rather than revealed on hover, which is the one thing a code block can
  * afford that a message header cannot: it never covers the first line, and it
@@ -86,8 +90,33 @@ function fenceLanguage(node: unknown): string | null {
  *   attributes, so swapping the class costs nothing where swapping the text
  *   would repaint every mark in the conversation, twice, per click.
  */
-function CodeBarRow({ lang, code }: { lang: string | null; code: RefObject<HTMLPreElement | null> }) {
+function CodeBarRow({
+  lang,
+  code,
+  messageUuid,
+}: {
+  lang: string | null;
+  code: RefObject<HTMLPreElement | null>;
+  messageUuid: string;
+}) {
   const [copied, setCopied] = useState(false);
+  const [started, setStarted] = useState(false);
+  const runCode = useRunCode();
+  const runnable = runCode !== null && lang !== null && POWERSHELL_FENCES.includes(lang.toLowerCase());
+  // What is on screen, which is what the reader is looking at — and a fence
+  // always ends in the newline that closed it, which nobody means to paste.
+  const text = () => (code.current?.textContent ?? '').replace(/\n$/, '');
+  const run = (elevated: boolean) => {
+    runCode?.({ command: text(), messageUuid, elevated });
+    // A double click is one intention, and each run is a shell of its own.
+    setStarted(true);
+    setTimeout(() => setStarted(false), FLASH_MS);
+  };
+  const button =
+    'shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[var(--text-dim)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:cursor-default disabled:opacity-40';
+  // On a phone, 40px tall and apart from each other: a thumb aiming at Copy must
+  // not run the block.
+  const runButton = `${button} max-md:min-h-10 max-md:px-1.5 max-md:text-xs`;
   return (
     // `select-none`: a drag across a couple of blocks is how a reader takes the
     // code by hand, and it must not pick up "typescript ⧉ Copy" on the way.
@@ -95,20 +124,39 @@ function CodeBarRow({ lang, code }: { lang: string | null; code: RefObject<HTMLP
     // selected-message ring to whatever this is inside.
     <div
       data-chrome
-      className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-black/60 px-2 py-1 text-[10px] leading-none select-none"
+      className="flex items-center gap-2 border-b max-md:justify-end border-[var(--border)] bg-black/60 px-2 py-1 text-[10px] leading-none select-none"
       onClick={(e) => e.stopPropagation()}
     >
-      <span className="truncate text-[var(--text-dim)]">{lang}</span>
+      {/* On a phone the three buttons need the whole row, and "Run" already says which language it is. */}
+      <span className={`mr-auto truncate text-[var(--text-dim)] ${runnable ? 'max-md:hidden' : ''}`}>{lang}</span>
+      {runnable && (
+        <>
+          <button
+            type="button"
+            className={runButton}
+            disabled={started}
+            title="Run this block in a new PowerShell, in the folder this was written in"
+            onClick={() => run(false)}
+          >
+            ▶ Run
+          </button>
+          <button
+            type="button"
+            className={runButton}
+            disabled={started}
+            title="Run this block in a new PowerShell with administrator rights"
+            onClick={() => run(true)}
+          >
+            🛡 Run as administrator
+          </button>
+        </>
+      )}
       <button
         type="button"
-        className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[var(--text-dim)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+        className={runnable ? runButton : button}
         title="Copy this code block"
         onClick={() => {
-          // What is on screen, which is what the reader is looking at — and a
-          // fence always ends in the newline that closed it, which nobody means
-          // to paste.
-          const text = (code.current?.textContent ?? '').replace(/\n$/, '');
-          void copyPlain(text).then(() => {
+          void copyPlain(text()).then(() => {
             setCopied(true);
             setTimeout(() => setCopied(false), FLASH_MS);
           });
@@ -164,7 +212,7 @@ const components: Components = {
     // Both hooks run either way: the bar is a branch, not a condition on them.
     const bar = useContext(CodeBar);
     const code = useRef<HTMLPreElement>(null);
-    if (!bar) {
+    if (bar === null) {
       return (
         <InPre value={true}>
           <pre {...rest}>{children}</pre>
@@ -176,7 +224,7 @@ const components: Components = {
     return (
       <InPre value={true}>
         <div className="code-block">
-          <CodeBarRow lang={fenceLanguage(node)} code={code} />
+          <CodeBarRow lang={fenceLanguage(node)} code={code} messageUuid={bar} />
           <pre ref={code} {...rest}>
             {children}
           </pre>
@@ -220,10 +268,17 @@ const components: Components = {
   },
 };
 
-export function Markdown({ text, codeBar = false }: { text: string; codeBar?: boolean }) {
+export function Markdown({
+  text,
+  codeBarFor = null,
+}: {
+  text: string;
+  /** The uuid of the message this is, which gives its fenced blocks their bar. */
+  codeBarFor?: string | null;
+}) {
   return (
     <div className="prose prose-sm prose-invert max-w-none prose-pre:bg-black/40 prose-pre:text-[13px] prose-code:before:content-none prose-code:after:content-none prose-p:my-2 prose-headings:mt-4 prose-headings:mb-2">
-      <CodeBar value={codeBar}>
+      <CodeBar value={codeBarFor}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
           rehypePlugins={[rehypeHighlight]}

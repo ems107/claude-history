@@ -1926,6 +1926,50 @@ export type TerminalServerMessage =
   | { t: 'keys'; enhanced: boolean }
   | { t: 'error'; message: string };
 
+// ---- The PowerShells of a session ----
+
+/** How many may be alive at once, across every session. */
+export const MAX_SHELLS = 20;
+
+/**
+ * The longest block that can be run. Windows caps a command line at 32,767
+ * characters and quoting can double what it escapes, so this stays under half.
+ */
+export const MAX_SHELL_COMMAND_CHARS = 16_000;
+
+/** One PowerShell opened from a session, alive or keeping a dead one's output. */
+export interface ShellInfo {
+  id: string;
+  sessionId: string;
+  cwd: string;
+  elevated: boolean;
+  /** The block it was opened to run, or null for one opened by hand. */
+  command: string | null;
+  running: boolean;
+  pid: number | null;
+  /** Local ISO-8601 with offset. */
+  startedAt: string;
+  exit: TerminalExit | null;
+}
+
+export interface SessionShellsResponse {
+  /** Oldest first, so a tab never moves. */
+  shells: ShellInfo[];
+  /** Why another cannot be opened, in the words shown. Null when it can. */
+  blockedReason: string | null;
+  elevatedBlockedReason: string | null;
+}
+
+export interface ShellOpenRequest {
+  /** Absent opens an empty prompt. */
+  command?: string;
+  /** The message `command` was written in: it runs in the folder Claude was in then. */
+  messageUuid?: string;
+  elevated?: boolean;
+  cols: number;
+  rows: number;
+}
+
 // ---- What the app is running, and what may not happen while it is ----
 
 /**
@@ -1956,6 +2000,8 @@ export interface ActiveAppSession {
 
 export interface ActiveSessionsResponse {
   sessions: ActiveAppSession[];
+  /** The PowerShells with a live process, of every session. They fill no slot. */
+  shells: ShellInfo[];
   /** `maxActiveSessions`, so a UI can say "3 of 10" without a second read. */
   max: number;
 }
@@ -2137,9 +2183,12 @@ export function activeSessionLimitMessage(max: number): string {
 }
 
 /** The sentence itself. The plural lives here, so neither side counts twice. */
-export function activeSessionsRefusal(action: GuardedAction, count: number): string {
-  const what = count === 1 ? 'a Claude Code session' : count + ' Claude Code sessions';
-  const it = count === 1 ? 'it' : 'them';
+export function activeSessionsRefusal(action: GuardedAction, sessions: number, shells: number): string {
+  const parts: string[] = [];
+  if (sessions > 0) parts.push(sessions === 1 ? 'a Claude Code session' : sessions + ' Claude Code sessions');
+  if (shells > 0) parts.push(shells === 1 ? 'a PowerShell' : shells + ' PowerShells');
+  const what = parts.join(' and ');
+  const it = sessions + shells === 1 ? 'it' : 'them';
   return GUARDED_ACTION_LABELS[action] + ' would end ' + what + ' this app is running. Close ' + it + ' first.';
 }
 
@@ -2151,6 +2200,8 @@ export function activeSessionsRefusal(action: GuardedAction, count: number): str
 export interface ActiveSessionsRefusal {
   error: string;
   activeSessions: ActiveAppSession[];
+  /** Only for the actions that end the server, which is what kills a shell. */
+  shells: ShellInfo[];
 }
 
 // ---- Claude Code's own history retention (cleanupPeriodDays) ----
@@ -2395,6 +2446,8 @@ export const LOG_SOURCES = [
   'chat',
   /** The Claude Code processes running inside an embedded terminal. */
   'terminal',
+  /** The PowerShells opened from a session. */
+  'shell',
   /** Every git invocation the GIT tab makes: mutations at info, reads at debug. */
   'git',
   /** Reading Claude Code's own `cleanupPeriodDays` out of its settings files. */
@@ -2687,6 +2740,8 @@ export type ServerEvent =
    * screen stays readable.
    */
   | { type: 'terminal-changed'; id: string }
+  /** A PowerShell of this session was opened, exited or was closed. */
+  | { type: 'shells-changed'; sessionId: string }
   /**
    * A message was starred or unstarred. Its own event rather than
    * `session-updated`, which invalidates `['session', id]` — and that is a full

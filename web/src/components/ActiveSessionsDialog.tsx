@@ -1,4 +1,4 @@
-import type { ActiveAppSession } from '@claude-history/shared';
+import type { ActiveAppSession, ShellInfo } from '@claude-history/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -60,6 +60,7 @@ export function ActiveSessionsGuardProvider({ children }: { children: React.Reac
         <ActiveSessionsDialog
           message={refused.error.message}
           sessions={refused.error.sessions}
+          shells={refused.error.shells}
           onClose={() => setRefused(null)}
           onContinue={refused.retry}
         />
@@ -87,11 +88,14 @@ function nameOf(s: ActiveAppSession): string {
 function ActiveSessionsDialog({
   message,
   sessions,
+  shells,
   onClose,
   onContinue,
 }: {
   message: string;
   sessions: ActiveAppSession[];
+  /** Only on the actions that end the server. */
+  shells: ShellInfo[];
   onClose: () => void;
   onContinue?: () => void | Promise<unknown>;
 }) {
@@ -99,6 +103,8 @@ function ActiveSessionsDialog({
   // The list the server sent, kept in state because closing them is allowed to
   // fail: what is LEFT afterwards is the answer, and it goes back on screen.
   const [live, setLive] = useState(sessions);
+  const [liveShells, setLiveShells] = useState(shells);
+  const total = live.length + liveShells.length;
   const [closing, setClosing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -116,11 +122,13 @@ function ActiveSessionsDialog({
     setClosing(true);
     setError(null);
     void api
-      .closeActiveSessions()
+      .closeActiveSessions(shells.length > 0)
       .then(async (left) => {
         void queryClient.invalidateQueries({ queryKey: ['activeSessions'] });
+        const leftShells = shells.length > 0 ? left.shells : [];
         setLive(left.sessions);
-        if (left.sessions.length > 0) {
+        setLiveShells(leftShells);
+        if (left.sessions.length + leftShells.length > 0) {
           setError('Some of them are still running. Try again, or close them from the session itself.');
           return;
         }
@@ -132,7 +140,7 @@ function ActiveSessionsDialog({
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setClosing(false));
-  }, [onClose, onContinue, queryClient]);
+  }, [onClose, onContinue, queryClient, shells.length]);
 
   return createPortal(
     // The card had no height limit and the list inside it has no bound: with
@@ -144,7 +152,13 @@ function ActiveSessionsDialog({
         onClick={(e) => e.stopPropagation()}
       >
         <h2 className="mb-2 text-sm font-semibold text-[var(--text)]">
-          {live.length === 1 ? 'A Claude Code session is running' : `${live.length} Claude Code sessions are running`}
+          {liveShells.length === 0
+            ? live.length === 1
+              ? 'A Claude Code session is running'
+              : `${live.length} Claude Code sessions are running`
+            : total === 1
+              ? 'A PowerShell is open'
+              : `${total} terminals are open`}
         </h2>
         <p className="text-xs leading-relaxed text-[var(--text-dim)]">{message}</p>
         <ul className="mt-3 space-y-1">
@@ -165,9 +179,26 @@ function ActiveSessionsDialog({
               </Link>
             </li>
           ))}
+          {liveShells.map((s) => (
+            <li key={s.id}>
+              <Link
+                to={`/session/${s.sessionId}`}
+                onClick={onClose}
+                className="flex items-baseline gap-2 rounded border border-[var(--border)] px-2 py-1.5 text-xs hover:border-[var(--text-dim)]"
+                title={s.command ?? s.cwd}
+              >
+                <span className="rounded bg-[var(--bg-hover)] px-1 text-[10px] uppercase tracking-wide text-[var(--text-dim)]">
+                  {s.elevated ? '🛡 PowerShell' : 'PowerShell'}
+                </span>
+                <span className="min-w-0 flex-1 truncate font-mono text-[var(--text)]">{s.command ?? s.cwd}</span>
+                <span className="text-[11px] text-[var(--text-dim)]">{relativeTime(s.startedAt)}</span>
+              </Link>
+            </li>
+          ))}
         </ul>
         {/* The one thing about closing that is not obvious, and it is the same
             warning `CloseSessionDialog` carries: the cache is the cost. */}
+        {live.length > 0 && (
         <p className="mt-3 text-[11px] leading-relaxed text-[var(--text-dim)]">
           Closing a session does not lose the conversation — it stays on disk and picks up where it left off. What it
           can cost is the prompt cache: a CLI that starts again rebuilds its prompt, and when the rebuild differs the
@@ -176,6 +207,12 @@ function ActiveSessionsDialog({
             <span className="text-amber-300"> One of them is answering right now, and that turn would be cut off.</span>
           )}
         </p>
+        )}
+        {liveShells.length > 0 && (
+          <p className="mt-3 text-[11px] leading-relaxed text-[var(--text-dim)]">
+            Closing a PowerShell ends whatever is still running in it, and its output is not kept.
+          </p>
+        )}
         {error && <p className="mt-2 text-[11px] text-red-300">{error}</p>}
         <div className="mt-4 flex justify-end gap-2 text-xs">
           <button
@@ -188,7 +225,7 @@ function ActiveSessionsDialog({
           </button>
           <button
             type="button"
-            disabled={closing || live.length === 0}
+            disabled={closing || total === 0}
             onClick={closeThemAll}
             className="cursor-pointer rounded border border-red-500/40 px-3 py-1.5 text-red-300 hover:border-red-400 disabled:cursor-default disabled:opacity-40"
           >

@@ -1,6 +1,7 @@
 /**
  * The elevated host: the one process of this app that runs with administrator
- * rights, and the parent of every `claude.exe` an elevated terminal holds.
+ * rights, and the parent of every `claude.exe` and PowerShell an elevated
+ * terminal holds.
  *
  * Started by the scheduled task `util/elevatedTask.ts` registers with
  * `RunLevel Highest` — the only way Windows hands out a full token without a
@@ -15,13 +16,12 @@
  * - **It connects OUT to the server and listens to nothing.** The port and a
  *   token come from the handoff file the server wrote a moment before starting
  *   the task, and the file is deleted as soon as it is read.
- * - **It runs one command line and no other** (`isAllowedSpawn`): `claude.exe`
- *   with `--resume <uuid>` or `--session-id <uuid>`, exactly as the embedded
- *   terminal opens one. No shell, so the elevated channel is a CLI and not a
- *   way to run anything else as administrator.
+ * - **It runs two command lines and no other** (`isAllowedSpawn`):
+ *   `claude.exe` on a session, exactly as the embedded terminal opens one, and a
+ *   PowerShell, exactly as the shells panel does.
  * - **It dies with the connection.** When the socket closes — the server
- *   stopped, restarted or was killed outright — every tree it started is
- *   killed and it exits, so no elevated CLI outlives the server that asked for
+ *   stopped, restarted or was killed outright — everything it started is ended
+ *   and it exits, so no elevated terminal outlives the server that asked for
  *   it. With no terminal left it exits on its own after `IDLE_EXIT_MS`.
  *
  * No logger: the app's logs belong to the server, and this process has no
@@ -41,6 +41,7 @@ import {
   HOST_ERROR_FILE,
   type HostToServer,
   isAllowedSpawn,
+  isShell,
   lineReader,
   type ServerToHost,
 } from './protocol.ts';
@@ -51,7 +52,13 @@ const IDLE_EXIT_MS = 60_000;
 const PID_WAIT_MS = 5_000;
 
 const dataDir = argValue('--data-dir');
-const ptys = new Map<string, IPty>();
+interface Held {
+  pty: IPty;
+  /** A PowerShell, whose windowed children outlive it — see `localChild` in `terminalScreen.ts`. */
+  shell: boolean;
+}
+
+const ptys = new Map<string, Held>();
 let lastActivity = Date.now();
 
 function argValue(name: string): string {
@@ -81,20 +88,20 @@ function isElevated(): boolean {
   return r.status === 0 && r.stdout.includes('S-1-16-12288');
 }
 
-function killTree(pid: number): void {
-  if (pid > 0) spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true });
+function end({ pty, shell }: Held): void {
+  const pid = pty.pid;
+  try {
+    pty.kill();
+  } catch {
+    // Already gone.
+  }
+  if (pid > 0) spawnSync('taskkill', ['/pid', String(pid), ...(shell ? [] : ['/T']), '/F'], { windowsHide: true });
 }
 
 function killAll(): void {
-  for (const [id, pty] of ptys) {
+  for (const [id, held] of ptys) {
     ptys.delete(id);
-    const pid = pty.pid;
-    try {
-      pty.kill();
-    } catch {
-      // Already gone.
-    }
-    killTree(pid);
+    end(held);
   }
 }
 
@@ -158,7 +165,7 @@ async function main(): Promise<void> {
       return;
     }
     if (!isAllowedSpawn(msg.file, msg.args)) {
-      send({ t: 'spawn-failed', id: msg.id, message: 'The elevated host only runs claude.exe on a session.' });
+      send({ t: 'spawn-failed', id: msg.id, message: 'The elevated host only runs Claude Code on a session, or a PowerShell.' });
       return;
     }
     if (ptys.has(msg.id)) {
@@ -181,12 +188,12 @@ async function main(): Promise<void> {
       send({ t: 'spawn-failed', id: msg.id, message: err instanceof Error ? err.message : String(err) });
       return;
     }
-    ptys.set(msg.id, pty);
+    ptys.set(msg.id, { pty, shell: isShell(msg.file) });
     send({ t: 'spawned', id: msg.id, host });
 
     const since = Date.now();
     const waitForPid = (): void => {
-      if (ptys.get(msg.id) !== pty) return;
+      if (ptys.get(msg.id)?.pty !== pty) return;
       if (pty.pid > 0) send({ t: 'pid', id: msg.id, pid: pty.pid });
       else if (Date.now() - since < PID_WAIT_MS) setTimeout(waitForPid, 25);
     };
@@ -196,7 +203,7 @@ async function main(): Promise<void> {
     pty.onExit(({ exitCode }) => {
       // A kill has already taken it out of the map, and the server already
       // knows: it asked.
-      if (ptys.get(msg.id) !== pty) return;
+      if (ptys.get(msg.id)?.pty !== pty) return;
       ptys.delete(msg.id);
       lastActivity = Date.now();
       send({ t: 'exit', id: msg.id, code: exitCode ?? null });
@@ -214,24 +221,18 @@ async function main(): Promise<void> {
         return; // a line we cannot read is a line we ignore
       }
       if (msg.t === 'spawn') spawn(msg);
-      else if (msg.t === 'write') ptys.get(msg.id)?.write(msg.d);
+      else if (msg.t === 'write') ptys.get(msg.id)?.pty.write(msg.d);
       else if (msg.t === 'resize') {
         try {
-          ptys.get(msg.id)?.resize(msg.cols, msg.rows);
+          ptys.get(msg.id)?.pty.resize(msg.cols, msg.rows);
         } catch {
           // A process that died between the two — its exit is on its way.
         }
       } else if (msg.t === 'kill') {
-        const pty = ptys.get(msg.id);
-        if (!pty) return;
+        const held = ptys.get(msg.id);
+        if (!held) return;
         ptys.delete(msg.id);
-        const pid = pty.pid;
-        try {
-          pty.kill();
-        } catch {
-          // Already gone.
-        }
-        killTree(pid);
+        end(held);
         send({ t: 'exit', id: msg.id, code: null });
       }
     }),

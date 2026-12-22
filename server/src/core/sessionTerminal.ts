@@ -1,15 +1,9 @@
-import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { IPty } from '@lydell/node-pty';
-import type { AppSettings, TerminalExit, TerminalStatus } from '@claude-history/shared';
+import type { AppSettings, TerminalStatus } from '@claude-history/shared';
 import {
   activeSessionLimitMessage,
-  TERMINAL_MAX_COLS,
-  TERMINAL_MAX_ROWS,
-  TERMINAL_MIN_COLS,
-  TERMINAL_MIN_ROWS,
   UNBORN_GRACE_MINUTES,
 } from '@claude-history/shared';
 import type { AppConfig } from '../config.ts';
@@ -20,6 +14,7 @@ import { pidAlive } from './live.ts';
 import { createLogger } from './logger.ts';
 import { managedSettingsPath } from './retention.ts';
 import type { SessionChatService } from './sessionChat.ts';
+import { clampSize, loadNodePty, localIso, spawnLocal, type TerminalClient, TerminalScreen } from './terminalScreen.ts';
 import {
   appHolderOf,
   atActiveSessionLimit,
@@ -30,17 +25,6 @@ import {
 } from './writerGuard.ts';
 
 const log = createLogger('terminal');
-
-/**
- * How much output is kept per terminal so a reconnecting browser can be shown
- * what it missed.
- *
- * A cap in BYTES, trimmed whole chunks at a time from the front. Trimming can
- * cut an escape sequence in half, which is what the repaint nudge in `attach`
- * is for — and why this is a record of what happened rather than a claim to be
- * a faithful screen.
- */
-const SCROLLBACK_BYTES = 256 * 1024;
 
 /**
  * A CLI that dies sooner than this never really started, whatever it says on
@@ -60,113 +44,13 @@ const STARTUP_GRACE_MS = 3_000;
  */
 const TICK_MS = 15_000;
 
-/**
- * Sent before a replay: leave the alternate screen, stop mouse reporting, show
- * the cursor, drop any colour still in force. A truncated backlog can begin
- * inside the sequence that switched one of those on, and then never contain the
- * one that switches it off.
- */
-const RESET_BEFORE_REPLAY =
-  '\u001b[?1049l\u001b[?1000l\u001b[?1002l\u001b[?1003l\u001b[?1006l\u001b[?25h\u001b[0m';
-
-/**
- * The sequences by which the program inside says whether it wants to hear about
- * modifiers — the one fact that decides whether Shift+Enter can be sent as a key
- * of its own instead of the bare CR every terminal sends for Enter.
- *
- * Two protocols, because two are in use: `CSI > <flags> u` / `CSI < u` push and
- * pop the **kitty keyboard protocol**, and `CSI ? 9001 h` / `l` turn
- * **win32-input-mode** on and off. Claude Code used to push the first and now
- * asks for the second — measured on v2.1.238: `?9001h`, `?1004h`, `?2004h`,
- * `?2031h`, and no kitty push anywhere in the stream. That is how a fix verified
- * once came to fail again with nothing in this repo having changed.
- *
- * Read HERE rather than in the browser, and that is the point: the sequence is
- * sent once, at startup, and the scrollback a reconnecting browser is replayed
- * is bounded — so on a terminal that has been up for a while it has been trimmed
- * away, and a client that learns this from the stream alone is right only until
- * the first reload. The server sees every byte, so it is the only place that can
- * still answer afterwards.
- */
-const KEY_MODE_RE = /\u001b\[(?:([<>])[0-9;]*u|\?([0-9;]*)([hl]))/g;
-
-/**
- * How much of a chunk's tail is carried into the next scan. PTY output arrives
- * in arbitrary pieces, and one of them can end halfway through
- * `ESC [ ? 1000;1002;1003;1006;2004;9001 h`.
- */
-const MODE_SCAN_TAIL = 64;
-
-/**
- * The modes a newly attached browser is TOLD, because the backlog cannot be
- * trusted to carry them.
- *
- * Each of these is a session-level statement the program makes once, at
- * startup, and every one of them is a visible feature when it survives and a
- * bug report when it does not: **1049** the alternate screen (without it the
- * CLI's repaint lands on top of the replayed text — two status lines, a screen
- * that reads as corrupt), **2004** bracketed paste (without it a paste arrives
- * as typing, so every newline in it submits and only the last fragment is left
- * in the box, with no `[Pasted text]`), **1000/1002/1003/1006** mouse reporting
- * (without it a click never reaches the CLI, so it cannot move the cursor),
- * **1004** focus reporting and **25** the cursor itself. Measured, all four
- * symptoms at once, by shrinking `SCROLLBACK_BYTES` and reattaching.
- *
- * An ALLOW-LIST rather than everything the scanner saw, because a mode is not
- * always a state worth restating: `?2026` (synchronized output) is a frame
- * marker, and a chunk that ends between its `h` and its `l` would have us
- * assert "hold the screen" for ever — a blank panel, arrived at by trying to
- * be faithful. 1049 goes LAST: it decides which buffer everything else lands
- * in.
- */
-const REASSERTED_MODES = [25, 1000, 1002, 1003, 1004, 1006, 2004, 1049];
-
 interface TerminalProcess {
   sessionId: string;
   cwd: string;
-  /** Null once the CLI has exited. The entry itself stays: its screen is the diagnosis. */
-  pty: TerminalChild | null;
   /** The CLI runs inside the elevated host rather than in a pseudo-console of ours. */
   elevated: boolean;
-  /** Bounded ring of raw UTF-8 output, oldest first. */
-  buffer: Buffer[];
-  bufferBytes: number;
   startedAt: Date;
-  exit: TerminalExit | null;
-  cols: number;
-  rows: number;
-  clients: Set<TerminalClient>;
-  /** The program inside has asked to be told about modifiers ([KEY_MODE_RE]). */
-  enhancedKeys: boolean;
-  /**
-   * Every DEC private mode the program has set or reset, latest value winning.
-   *
-   * The state of the terminal as the program believes it to be, which is the
-   * one thing a bounded backlog cannot carry ([REASSERTED_MODES]).
-   */
-  modes: Map<number, boolean>;
-  /** The tail of the last chunk, so a mode sequence split across two survives. */
-  modeTail: string;
-  /**
-   * When the last browser left, or null while one is attached.
-   *
-   * The only signal there is for "nobody is there any more", and it needs no
-   * cooperation from the browser: the socket is torn down by the tab closing,
-   * by a navigation that unmounts the panel, and by the network going away, and
-   * we are told about all three the same way. Born at `Date.now()` rather than
-   * null, because at the moment of the spawning POST nobody is attached yet —
-   * the socket follows a beat later, and a terminal nobody ever attaches to is
-   * exactly the kind this reaps.
-   */
-  detachedAt: number | null;
-}
-
-/** What the route hands us: one browser attached to one terminal. */
-export interface TerminalClient {
-  /** Raw PTY output, as a binary frame. */
-  sendBytes(data: Buffer): void;
-  /** A control message, as JSON text. */
-  sendJson(message: unknown): void;
+  screen: TerminalScreen;
 }
 
 /**
@@ -197,13 +81,7 @@ export class SessionTerminalService implements TranscriptWriter {
    */
   private readonly starting = new Set<string>();
 
-  /**
-   * The native module, or why it could not be loaded.
-   *
-   * Imported dynamically and caught: a prebuilt binary that does not load is a
-   * broken feature, not a server that will not start, and the reason has to
-   * reach the button — `blockedReason` is the only place anyone finds out.
-   */
+  /** The native module, or why it could not be loaded — which `blockedReason` says. */
   private pty: typeof import('@lydell/node-pty') | null = null;
   private ptyError: string | null = null;
   private timer: NodeJS.Timeout | null = null;
@@ -224,13 +102,7 @@ export class SessionTerminalService implements TranscriptWriter {
   async start(): Promise<void> {
     this.timer = setInterval(() => this.sweep(), TICK_MS);
     this.timer.unref();
-    try {
-      this.pty = await import('@lydell/node-pty');
-      log.info('node-pty loaded');
-    } catch (err) {
-      this.ptyError = err instanceof Error ? err.message : String(err);
-      log.error('node-pty could not be loaded — the embedded terminal is unavailable', err);
-    }
+    ({ pty: this.pty, error: this.ptyError } = await loadNodePty());
   }
 
   // ---- TranscriptWriter ----
@@ -245,7 +117,7 @@ export class SessionTerminalService implements TranscriptWriter {
    * and until then `pty.pid` is 0.
    */
   ownsPid(pid: number): boolean {
-    for (const p of this.procs.values()) if (p.pty && p.pty.pid === pid) return true;
+    for (const p of this.procs.values()) if (p.screen.child?.pid === pid) return true;
     return false;
   }
 
@@ -253,8 +125,7 @@ export class SessionTerminalService implements TranscriptWriter {
 
   /** Is the CLI inside this session's terminal still alive? */
   running(sessionId: string): boolean {
-    const p = this.procs.get(sessionId);
-    return !!p && p.pty !== null && p.exit === null;
+    return this.procs.get(sessionId)?.screen.running ?? false;
   }
 
   /**
@@ -310,9 +181,9 @@ export class SessionTerminalService implements TranscriptWriter {
       sessionId,
       open: !!p,
       running: this.running(sessionId),
-      pid: p?.pty && p.exit === null && p.pty.pid > 0 ? p.pty.pid : null,
+      pid: p?.screen.pid ?? null,
       startedAt: p ? localIso(p.startedAt) : null,
-      exit: p?.exit ?? null,
+      exit: p?.screen.exit ?? null,
       cwd: p?.cwd ?? this.chat.cwdOf(sessionId),
       blockedReason: this.blockedReason(sessionId),
       elevated: p?.elevated ?? false,
@@ -342,62 +213,22 @@ export class SessionTerminalService implements TranscriptWriter {
     const fresh = this.index.get(sessionId) === undefined && !this.transcriptExists(sessionId);
     const args = fresh ? ['--session-id', sessionId] : ['--resume', sessionId];
 
-    const c = clamp(cols, TERMINAL_MIN_COLS, TERMINAL_MAX_COLS);
-    const r = clamp(rows, TERMINAL_MIN_ROWS, TERMINAL_MAX_ROWS);
-    const spawnOptions = {
-      name: 'xterm-256color',
-      cols: c,
-      rows: r,
-      cwd,
-      env: terminalEnv(this.config, cwd),
-    };
-    /**
-     * **The pseudo-console is PINNED, like the Node runtime a release carries.**
-     *
-     * `useConptyDll` makes node-pty load the `conpty.dll` + `OpenConsole.exe`
-     * that ship inside the package instead of asking Windows for its own — and
-     * Windows' own is a component that has changed for years and is different on
-     * every build. Measured, same app and same CLI on two machines: on Windows
-     * 11 26100 the CLI's declarations all arrive, and on Windows 10 19045 the
-     * alternate screen, mouse reporting and win32-input-mode never appear at all
-     * while `ESC[?25l` comes out as `ESC[25l` — and on the way IN, the kitty
-     * encoding for Shift+Enter and the brackets around a paste are eaten, so
-     * Shift+Enter sent the prompt and a multi-line paste submitted every line
-     * but the last. Four bug reports, one component, and nothing in this app
-     * could have corrected for it.
-     *
-     * A real console window is not affected because there is no pseudo-console
-     * in that path at all, and Windows Terminal ships this very OpenConsole
-     * rather than using the system's — which is the whole reason it is safe to
-     * pin: it is what a terminal on Windows already runs.
-     *
-     * The fallback covers a host that cannot be LOADED (a stripped copy, a
-     * blocked file): better this machine's ConPTY than no terminal. It cannot
-     * cover one that loads and then misbehaves, and the log line is there to say
-     * which one answered. See [AI_RUNNING_CLAUDE.md].
-     */
+    const options = { cwd, env: terminalEnv(this.config, cwd), ...clampSize(cols, rows) };
     let child: TerminalChild;
-    let host = 'the bundled pseudo-console';
+    let host: string;
     if (elevated) {
       // The same options, run by the host: the environment is OURS, sent over
       // the wire, because a process the task starts gets the environment of a
       // fresh logon rather than this server's.
       this.starting.add(sessionId);
       try {
-        const { name: _name, ...options } = spawnOptions;
         ({ child, host } = await this.elevatedHost.spawn(sessionId, cli, args, options));
       } finally {
         this.starting.delete(sessionId);
       }
       host = `${host}, elevated`;
     } else {
-      try {
-        child = localChild(pty.spawn(cli, args, { ...spawnOptions, useConptyDll: true }));
-      } catch (err) {
-        host = 'the pseudo-console this Windows provides';
-        log.warn(`the bundled pseudo-console could not be used for ${sessionId} — falling back`, err);
-        child = localChild(pty.spawn(cli, args, spawnOptions));
-      }
+      ({ child, host } = spawnLocal(pty, cli, args, options, 'tree'));
     }
 
     // A terminal holding a dead process's last screen is replaced, not reused —
@@ -407,41 +238,13 @@ export class SessionTerminalService implements TranscriptWriter {
     const p: TerminalProcess = {
       sessionId,
       cwd,
-      pty: child,
       elevated,
-      buffer: [],
-      bufferBytes: 0,
       startedAt: new Date(),
-      exit: null,
-      cols: c,
-      rows: r,
-      clients: new Set(),
-      enhancedKeys: false,
-      modes: new Map(),
-      modeTail: '',
-      // Nobody is on the socket yet: the POST comes first and the browser
-      // follows. A terminal whose socket never arrives is reaped like any other.
-      detachedAt: Date.now(),
+      screen: new TerminalScreen(child, options, `terminal for ${sessionId}`),
     };
     this.procs.set(sessionId, p);
 
-    child.onData((data) => {
-      const bytes = Buffer.from(data, 'utf8');
-      this.append(p, bytes);
-      const before = p.enhancedKeys;
-      this.scanModes(p, data);
-      for (const client of p.clients) client.sendBytes(bytes);
-      // Rare enough to be an event rather than a field on the status: the CLI
-      // asks once, at startup, and gives it up on the way out.
-      if (p.enhancedKeys !== before) {
-        log.info(`terminal for ${sessionId}: modifier-aware keys ${p.enhancedKeys ? 'on' : 'off'}`);
-        for (const client of p.clients) client.sendJson({ t: 'keys', enhanced: p.enhancedKeys });
-      }
-    });
-
     child.onExit(({ exitCode }) => {
-      p.exit = { code: exitCode ?? null, at: localIso(new Date()) };
-      p.pty = null;
       /**
        * Whether the terminal outlives the process inside it, and the two
        * answers are both wanted.
@@ -462,7 +265,7 @@ export class SessionTerminalService implements TranscriptWriter {
         `terminal for ${sessionId} exited (code ${String(exitCode)}) after ${String(Math.round(lived / 1000))}s — ` +
           (finished ? 'closing it' : 'keeping the screen'),
       );
-      for (const client of p.clients) client.sendJson({ t: 'exit', code: exitCode ?? null });
+      p.screen.ended(exitCode ?? null);
       if (finished) this.procs.delete(sessionId);
       this.events.emit('terminal-changed', sessionId);
       // The LIVE badge is driven by ~/.claude/sessions, and a CLI on its way out
@@ -474,83 +277,20 @@ export class SessionTerminalService implements TranscriptWriter {
     this.events.emit('terminal-changed', sessionId);
   }
 
-  /**
-   * Attaches a browser: replays what it missed, then follows. Returns the
-   * detach.
-   *
-   * The replay is raw bytes and can begin mid-escape-sequence, so a live CLI is
-   * given a one-column resize nudge afterwards. A full-screen TUI redraws itself
-   * on a resize, which repairs anything the truncated backlog left crooked —
-   * cheaper, and more reliable, than keeping a rendered screen server-side.
-   */
+  /** Attaches a browser ([TerminalScreen.attach]). Returns the detach. */
   attach(sessionId: string, client: TerminalClient): () => void {
     const p = this.procs.get(sessionId);
-    if (!p) {
-      client.sendJson({ t: 'error', message: 'No terminal is open for this session.' });
-      return () => {};
-    }
-    p.clients.add(client);
-    p.detachedAt = null;
-    if (p.bufferBytes > 0) {
-      client.sendBytes(Buffer.concat([Buffer.from(RESET_BEFORE_REPLAY, 'utf8'), ...p.buffer]));
-    }
-    /**
-     * The modes, AFTER the replay and before the nudge — so the last word on
-     * the state of this terminal is the truth rather than whatever the backlog
-     * happened to still contain.
-     *
-     * Only for a live CLI: a panel keeping a dead process's last screen has
-     * nothing left to repaint, and putting it into the alternate screen would
-     * replace that screen — the diagnosis — with an empty one.
-     */
-    if (p.pty && p.exit === null) {
-      const assertion = REASSERTED_MODES.filter((mode) => p.modes.has(mode))
-        .map((mode) => `\u001b[?${String(mode)}${p.modes.get(mode) === true ? 'h' : 'l'}`)
-        .join('');
-      if (assertion) client.sendBytes(Buffer.from(assertion, 'utf8'));
-    }
-    client.sendJson({
-      t: 'ready',
-      pid: p.pty && p.pty.pid > 0 ? p.pty.pid : null,
-      running: p.pty !== null && p.exit === null,
-      // The one thing the replay cannot carry: the sequence that asks for it is
-      // sent once, at startup, and this backlog is bounded ([KEY_MODE_RE]).
-      enhancedKeys: p.enhancedKeys,
-    });
-    if (p.pty && p.exit === null) {
-      const { cols, rows } = p;
-      try {
-        p.pty.resize(Math.max(TERMINAL_MIN_COLS, cols - 1), rows);
-        p.pty.resize(cols, rows);
-      } catch {
-        // A process that died between the check and here — onExit will say so.
-      }
-    }
-    return () => {
-      p.clients.delete(client);
-      // The clock only starts on the LAST one out: a second tab watching the
-      // same terminal is somebody being there.
-      if (p.clients.size === 0) p.detachedAt = Date.now();
-    };
+    if (p) return p.screen.attach(client);
+    client.sendJson({ t: 'error', message: 'No terminal is open for this session.' });
+    return () => {};
   }
 
   write(sessionId: string, data: string): void {
-    const p = this.procs.get(sessionId);
-    if (p?.pty && p.exit === null) p.pty.write(data);
+    this.procs.get(sessionId)?.screen.write(data);
   }
 
   resize(sessionId: string, cols: number, rows: number): void {
-    const p = this.procs.get(sessionId);
-    if (!p) return;
-    p.cols = clamp(cols, TERMINAL_MIN_COLS, TERMINAL_MAX_COLS);
-    p.rows = clamp(rows, TERMINAL_MIN_ROWS, TERMINAL_MAX_ROWS);
-    if (p.pty && p.exit === null) {
-      try {
-        p.pty.resize(p.cols, p.rows);
-      } catch {
-        // Same as above: the exit handler is the authority on a dead process.
-      }
-    }
+    this.procs.get(sessionId)?.screen.resize(cols, rows);
   }
 
   /** Kills the CLI if it is alive and forgets the terminal, screen and all. */
@@ -559,8 +299,6 @@ export class SessionTerminalService implements TranscriptWriter {
     if (!p) return;
     this.procs.delete(sessionId);
     this.killPty(p, 'closed by the user');
-    for (const client of p.clients) client.sendJson({ t: 'exit', code: null });
-    p.clients.clear();
     this.events.emit('terminal-changed', sessionId);
     setTimeout(() => void this.index.refreshLive(), 300);
   }
@@ -588,7 +326,7 @@ export class SessionTerminalService implements TranscriptWriter {
   activeSessions(): WriterSession[] {
     const out: WriterSession[] = [];
     for (const [sessionId, p] of this.procs) {
-      if (!p.pty || p.exit !== null) continue;
+      if (!p.screen.running) continue;
       const live = this.index.liveSessions.find((l) => l.sessionId === sessionId && pidAlive(l.pid));
       out.push({ sessionId, busy: live?.status === 'busy', startedAt: localIso(p.startedAt) });
     }
@@ -637,71 +375,22 @@ export class SessionTerminalService implements TranscriptWriter {
     const now = Date.now();
     // A copy: `close()` deletes from the map we would be walking.
     for (const [sessionId, p] of [...this.procs]) {
-      if (!p.pty || p.exit !== null) continue;
-      if (p.clients.size > 0 || p.detachedAt === null) continue;
-      if (now - p.detachedAt < graceMs) continue;
+      if (!p.screen.running) continue;
+      const { clients, detachedAt } = p.screen;
+      if (clients.size > 0 || detachedAt === null) continue;
+      if (now - detachedAt < graceMs) continue;
       if (this.index.get(sessionId) || this.transcriptExists(sessionId)) continue;
       log.info(
         `closing the terminal for ${sessionId} — it never became a conversation and nobody has been ` +
-          `attached for ${String(Math.round((now - p.detachedAt) / 1000))}s`,
+          `attached for ${String(Math.round((now - detachedAt) / 1000))}s`,
       );
       this.close(sessionId);
     }
   }
 
-  /**
-   * Follows the program's own modes through the output stream: what it has
-   * switched on, and therefore what a browser attaching later has to be told
-   * ([REASSERTED_MODES]) as well as whether Shift+Enter is a key of its own
-   * ([KEY_MODE_RE]).
-   *
-   * In stream order, because these are sets and resets: the last one wins, and
-   * reading them in any other order would answer with a mode that has already
-   * been given up. The tail carried over is what survives a chunk boundary, and
-   * it never contains a sequence that has already been counted — it begins at
-   * the end of the last complete match, or at the last `MODE_SCAN_TAIL` bytes,
-   * whichever is later.
-   */
-  private scanModes(p: TerminalProcess, chunk: string): void {
-    const s = p.modeTail + chunk;
-    let end = 0;
-    KEY_MODE_RE.lastIndex = 0;
-    for (let m = KEY_MODE_RE.exec(s); m; m = KEY_MODE_RE.exec(s)) {
-      end = m.index + m[0].length;
-      // `CSI > flags u` pushes the kitty protocol, `CSI < u` pops it.
-      if (m[1]) {
-        p.enhancedKeys = m[1] === '>';
-        continue;
-      }
-      if (m[2] === undefined) continue;
-      // One parameter at a time, because modes arrive several at a time
-      // (`CSI ? 1000;1002;9001 h`) and each is its own switch. 9001 is
-      // win32-input-mode, which is what Claude Code asks for today.
-      const on = m[3] === 'h';
-      for (const param of m[2].split(';')) {
-        if (!param) continue;
-        const mode = Number(param);
-        if (!Number.isInteger(mode)) continue;
-        p.modes.set(mode, on);
-        if (mode === 9001) p.enhancedKeys = on;
-      }
-    }
-    p.modeTail = s.slice(Math.max(end, s.length - MODE_SCAN_TAIL));
-  }
-
-  private append(p: TerminalProcess, bytes: Buffer): void {
-    p.buffer.push(bytes);
-    p.bufferBytes += bytes.length;
-    while (p.bufferBytes > SCROLLBACK_BYTES && p.buffer.length > 1) {
-      const dropped = p.buffer.shift();
-      p.bufferBytes -= dropped ? dropped.length : 0;
-    }
-  }
-
   private killPty(p: TerminalProcess, why: string): void {
-    const child = p.pty;
+    const child = p.screen.release();
     if (!child) return;
-    p.pty = null;
     log.info(`killing terminal for ${p.sessionId} (${why})`);
     child.terminate();
   }
@@ -716,34 +405,6 @@ export class SessionTerminalService implements TranscriptWriter {
       return false; // no ~/.claude/projects at all
     }
   }
-}
-
-/** A pseudo-console of our own, seen as the `TerminalChild` the service holds. */
-function localChild(pty: IPty): TerminalChild {
-  return {
-    get pid() {
-      return pty.pid;
-    },
-    write: (data) => pty.write(data),
-    resize: (cols, rows) => pty.resize(cols, rows),
-    onData: (listener) => {
-      pty.onData(listener);
-    },
-    onExit: (listener) => {
-      pty.onExit(({ exitCode }) => listener({ exitCode }));
-    },
-    terminate: () => {
-      const pid = pty.pid;
-      try {
-        pty.kill();
-      } catch {
-        // Already gone.
-      }
-      // `claude` spawns children, and closing the pseudo-console does not
-      // reliably take them down with it.
-      if (pid > 0) spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true });
-    },
-  };
 }
 
 /**
@@ -851,21 +512,4 @@ function terminalEnv(config: AppConfig, cwd: string): Record<string, string> {
   delete env.NO_COLOR;
   if (settingsTui(cwd, config.dataRoot) === 'fullscreen') env.CLAUDE_CODE_NO_FLICKER = '1';
   return env;
-}
-
-function clamp(n: number, min: number, max: number): number {
-  if (!Number.isFinite(n)) return min;
-  return Math.min(max, Math.max(min, Math.round(n)));
-}
-
-/** Local ISO-8601 with offset — the shape every other date crossing this API uses. */
-function localIso(d: Date): string {
-  const pad = (n: number): string => String(Math.abs(n)).padStart(2, '0');
-  const off = -d.getTimezoneOffset();
-  const sign = off >= 0 ? '+' : '-';
-  return (
-    `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
-    `T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` +
-    `${sign}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`
-  );
 }

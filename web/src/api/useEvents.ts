@@ -212,6 +212,11 @@ export function useEvents(): void {
           burst(['sessions']);
           void queryClient.invalidateQueries({ queryKey: ['live'] });
           break;
+        case 'shells-changed':
+          void queryClient.invalidateQueries({ queryKey: ['shells', event.sessionId] });
+          // Which rows of the list wear the mark.
+          void queryClient.invalidateQueries({ queryKey: ['activeSessions'] });
+          break;
         // Only the stars. Never `['session', id]`: the transcript did not
         // change, and re-parsing a multi-MB one to redraw a star would be the
         // most expensive way possible to colour a glyph.

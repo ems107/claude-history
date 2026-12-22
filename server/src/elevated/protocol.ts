@@ -15,7 +15,7 @@
 export type ServerToHost =
   | {
       t: 'spawn';
-      /** The session id — one terminal per session, so it is the key on both ends. */
+      /** The session id for a CLI, the shell's own id for a PowerShell. The key on both ends. */
       id: string;
       file: string;
       args: string[];
@@ -66,16 +66,45 @@ export const HANDOFF_FILE = 'handoff.json';
 export const HOST_ERROR_FILE = 'host-error.txt';
 
 /**
- * The ONLY command line the host will run: `claude.exe` and one of the two
- * ways `sessionTerminal.ts` opens a session. Checked on the host, where the
- * rights are — the server is not trusted to have asked for nothing else.
+ * How a PowerShell is started, with a block to run or with an empty prompt.
+ *
+ * `-Command` in plain text and not `-EncodedCommand`, which is half of what
+ * Defender's heuristics block on sight (docs/AI_REMOTE_ACCESS.md). `-NoExit`
+ * leaves the prompt open once the block has run.
+ */
+export function shellArgs(command: string | null): string[] {
+  return command === null ? ['-NoLogo', '-NoExit'] : ['-NoLogo', '-NoExit', '-Command', command];
+}
+
+const SHELL_NAMES = ['pwsh.exe', 'powershell.exe'];
+
+function programOf(file: string): string {
+  const name = file.split(/[\\/]/).pop()?.toLowerCase() ?? '';
+  return name.endsWith('.exe') ? name : `${name}.exe`;
+}
+
+export function isShell(file: string): boolean {
+  return SHELL_NAMES.includes(programOf(file));
+}
+
+/**
+ * The ONLY two command lines the host will run: `claude.exe` in one of the two
+ * ways `sessionTerminal.ts` opens a session, and a PowerShell as `shellArgs`
+ * starts it. Checked on the host, where the rights are.
+ *
+ * With a shell among them this no longer limits WHAT can run as administrator —
+ * a prompt is typed into. It keeps the channel to the two programs the app has
+ * a terminal for, so a wrong path is refused rather than run.
  */
 const SESSION_ARG = /^--(resume|session-id)$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isAllowedSpawn(file: string, args: string[]): boolean {
-  const name = file.split(/[\\/]/).pop()?.toLowerCase();
-  return name === 'claude.exe' && args.length === 2 && SESSION_ARG.test(args[0]) && UUID.test(args[1]);
+  if (isShell(file)) {
+    const expected = shellArgs(args.length > 2 ? args[3] ?? '' : null);
+    return args.length === expected.length && args.every((arg, i) => arg === expected[i]);
+  }
+  return programOf(file) === 'claude.exe' && args.length === 2 && SESSION_ARG.test(args[0]) && UUID.test(args[1]);
 }
 
 /** Splits a stream into lines, keeping the unfinished tail for the next chunk. */
