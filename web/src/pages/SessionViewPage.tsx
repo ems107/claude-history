@@ -713,6 +713,7 @@ export function SessionViewPage() {
       goToCall: (toolUseId) => jumpTo(TOOL_PARAM, toolUseId),
       goToMessage: (uuid) => jumpTo('msg', uuid),
       hasCall: (toolUseId) => toolCalls.drawn.has(toolUseId),
+      hasMessage: (uuid) => toolCalls.messages.has(uuid),
       callOf: (noticeUuid) => toolCalls.callOfNotice.get(noticeUuid) ?? null,
       answerTo: (toolUseId) => toolCalls.answerOfCall.get(toolUseId) ?? null,
     }),
@@ -1639,17 +1640,7 @@ export function SessionViewPage() {
       case 'mcp':
         return <McpPanel sessionId={id} mcp={session.mcp} onGoToMessage={(uuid) => jumpTo('msg', uuid)} />;
       case 'loaded':
-        return (
-          <LoadedPanel
-            sessionId={id}
-            projectPath={projectPath}
-            turns={session.turns}
-            onGoTo={({ toolUseId, uuid }) => {
-              if (toolUseId) jumpTo(TOOL_PARAM, toolUseId);
-              else if (uuid) jumpTo('msg', uuid);
-            }}
-          />
-        );
+        return <LoadedPanel sessionId={id} projectPath={projectPath} />;
       case 'requests':
         return (
           <RequestsPanel

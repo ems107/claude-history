@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { api } from '../../api/client.ts';
 import { durationBetween, formatDateTime, formatDateTimeShort, formatMs, formatTimeOfDay } from '../../lib/format.ts';
+import { jumpClass } from '../controlClass.ts';
 import { Fold } from '../Fold.tsx';
 import { Chip } from './Chip.tsx';
 
@@ -384,7 +385,7 @@ export function McpPanel({
                         type="button"
                         onClick={() => onGoToMessage(anchor)}
                         title="Go to where this happened in the conversation"
-                        className="shrink-0 cursor-pointer rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] text-[var(--text-dim)] hover:border-[var(--text-dim)] hover:text-[var(--text)]"
+                        className={jumpClass}
                       >
                         ↓ here
                       </button>

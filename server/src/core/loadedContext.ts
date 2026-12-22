@@ -11,7 +11,8 @@ import {
 } from '@claude-history/shared';
 import { isRec, type RawLine, replayFilter, safeParse, str, streamLines } from './jsonl.ts';
 import { createLogger } from './logger.ts';
-import { type RecordedSkill, skillOrigins } from './skillFiles.ts';
+import { originOf, type RecordedSkill, skillFiles, type SkillSource } from './skillFiles.ts';
+import { queuedText } from './summarizer.ts';
 
 const log = createLogger('loaded');
 
@@ -36,32 +37,21 @@ export function announcesContext(attachment: Record<string, unknown> | null): bo
 }
 
 /**
- * Cheap enough to ask of every line of a 180 MB file, which is why nothing is
- * parsed before it says yes. A quote inside a string is escaped, so none of
- * these can be matched by something a message merely quotes.
+ * Asked of every line of a 180 MB file, which is why nothing is parsed before
+ * it says yes, and why it is one expression. A quote inside a string is escaped,
+ * so no message can match by merely quoting one of these.
  */
-const WANTED = [
-  ...[...ANNOUNCES, 'environment', 'output_style', 'output_style_instructions'].map((t) => `"type":"${t}"`),
-  '"name":"Skill"',
-  '"name":"Agent"',
-  '"name":"Task"',
-  '"invokedSkill":',
-  '"commandName":',
-  '"sourceToolUseID":',
-  '"content":"<command-',
-];
+const WANTED =
+  /"type":"attachment"|"name":"(?:Skill|Agent|Task)"|"invokedSkill":|"commandName":|"content":"<command-|Base directory for this skill: /;
 const BASE_DIRECTORY = 'Base directory for this skill: ';
 
-interface Skill extends Omit<LoadedSkill, 'origin' | 'source' | 'evidence' | 'folders'> {
+interface Skill extends Omit<LoadedSkill, keyof SkillSource> {
   recorded: RecordedSkill | null;
-  /** Of its entry on the list, as last worded. */
-  chars: number;
 }
 
 interface SkillEntry {
   alias: string | null;
   description: string | null;
-  chars: number;
 }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
@@ -86,20 +76,34 @@ function skillEntries(content: string, names: string[]): Map<string, SkillEntry>
     }
   }
   const out = new Map<string, SkillEntry>();
-  starts.forEach(({ name, at, body }, i) => {
-    const end = starts[i + 1]?.at ?? content.length;
-    const m = /^(?: \(([^)\n]+)\))?(?::\s*([\s\S]*))?/.exec(content.slice(body, end));
-    out.set(name, { alias: m?.[1] ?? null, description: m?.[2]?.trim() || null, chars: end - at });
+  starts.forEach(({ name, body }, i) => {
+    const text = content.slice(body, starts[i + 1]?.at ?? content.length);
+    const m = /^(?: \(([^)\n]+)\))?(?::\s*([\s\S]*))?/.exec(text);
+    out.set(name, { alias: m?.[1] ?? null, description: m?.[2]?.trim() || null });
   });
   return out;
 }
 
-function userText(o: RawLine): string {
-  const content = isRec(o.message) ? o.message.content : null;
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  return content.map((b) => (isRec(b) && b.type === 'text' ? (str(b.text) ?? '') : '')).join('\n');
+/** The tool calls an `assistant` line makes. */
+function toolCalls(o: RawLine | null): Array<{ id: string; name: string; input: Record<string, unknown> }> {
+  const content = isRec(o?.message) && Array.isArray(o.message.content) ? o.message.content : [];
+  return content.flatMap((b) => {
+    if (!isRec(b) || b.type !== 'tool_use') return [];
+    const id = str(b.id);
+    return id === null ? [] : [{ id, name: str(b.name) ?? '', input: isRec(b.input) ? b.input : {} }];
+  });
 }
+
+/** No longer offered as of this line, unless it already was not. */
+function withdraw(from: Map<string, { withdrawn: string | null }>, names: string[], when: string | null): void {
+  for (const name of names) {
+    const entry = from.get(name);
+    if (entry) entry.withdrawn ??= when;
+  }
+}
+
+/** What a list sent whole says is gone, by leaving it out. One that only adds says nothing about the rest. */
+const leftOut = (from: Map<string, unknown>, listed: string[]): string[] => [...from.keys()].filter((name) => !listed.includes(name));
 
 /** Slashes one way and case folded: calls spell a Windows path in every style there is. */
 const asPath = (s: string): string => s.replace(/\\+/g, '/').toLowerCase();
@@ -109,9 +113,7 @@ const FILE_TOOLS = new Set(['Read', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit'
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 
 /** Whether a command names that folder or something in it, and not another whose name merely contains it. */
-function namesFolder(text: string, folder: string): boolean {
-  // `./src` is `src`.
-  const command = text.replace(/(^|[\s"'=(:;&|])(?:\.\/)+/g, '$1');
+function namesFolder(command: string, folder: string): boolean {
   for (let at = command.indexOf(folder); at >= 0; at = command.indexOf(folder, at + 1)) {
     const before = command[at - 1];
     const after = command[at + folder.length];
@@ -155,28 +157,23 @@ function callTracker() {
      * and only the last of the three is left.
      */
     broughtIn(file: string, displayPath: string | null, isRule: boolean): string | null {
-      const calls = lines.flatMap((line) => {
-        const o = safeParse(line);
-        const content = isRec(o?.message) && Array.isArray(o.message.content) ? o.message.content : [];
-        return content.filter(isRec).filter((b) => b.type === 'tool_use' && str(b.id));
-      });
-      const only = calls.length === 1 ? str(calls[0].id) : null;
+      const calls = lines.flatMap((line) => toolCalls(safeParse(line)));
+      const only = calls.length === 1 ? calls[0].id : null;
       if (isRule) return only;
       const folder = asPath(path.win32.dirname(file));
-      const opened = calls.find((b) => {
-        const input = isRec(b.input) ? b.input : {};
+      const opened = calls.find(({ name, input }) => {
         const target = str(input.file_path) ?? str(input.notebook_path);
-        return FILE_TOOLS.has(str(b.name) ?? '') && target !== null && asPath(target).startsWith(`${folder}/`);
+        return FILE_TOOLS.has(name) && target !== null && asPath(target).startsWith(`${folder}/`);
       });
       // Absolute, as Git Bash has it, and from where the session is.
       const relative = displayPath ? asPath(path.win32.dirname(displayPath)) : '.';
       const spellings = [folder, folder.replace(/^([a-z]):\//, '/$1/'), ...(/^[./]+$/.test(relative) ? [] : [relative])];
-      const commands = calls.filter((b) => SHELL_TOOLS.has(str(b.name) ?? ''));
-      const commanded = spellings.flatMap((spelling) =>
-        commands.filter((b) => isRec(b.input) && namesFolder(asPath(str(b.input.command) ?? ''), spelling)),
-      );
-      const call = opened ?? commanded[0];
-      return call ? str(call.id) : only;
+      const commands = calls
+        .filter(({ name }) => SHELL_TOOLS.has(name))
+        // `./src` is `src`.
+        .map(({ id, input }) => ({ id, text: asPath(str(input.command) ?? '').replace(/(^|[\s"'=(:;&|])(?:\.\/)+/g, '$1') }));
+      const naming = spellings.flatMap((spelling) => commands.filter(({ text }) => namesFolder(text, spelling)));
+      return opened?.id ?? naming[0]?.id ?? only;
     },
   };
 }
@@ -189,23 +186,14 @@ async function readTranscript(filePath: string) {
   let instructionsRecorded = false;
   let outputStyle: string | null = null;
 
-  /** Uses by the name they were called by, which is not always the one on the list. */
-  const skillUses = new Map<string, LoadedUse[]>();
-  const agentUses = new Map<string, LoadedUse[]>();
+  /** Every use, by the name it was called by, which is not always the one on the list. */
+  const skillUses: Array<{ called: string; use: LoadedUse }> = [];
+  const agentUses: Array<{ called: string; use: LoadedUse }> = [];
   /** Names the transcript shows to have run, whether or not they were ever offered. */
   const ran = new Map<string, RecordedSkill>();
   const calledSkill = new Map<string, string>();
   let lastCommand: string | null = null;
   const calls = callTracker();
-
-  const push = (to: Map<string, LoadedUse[]>, name: string, use: LoadedUse): void => {
-    to.set(name, [...(to.get(name) ?? []), use]);
-  };
-
-  /** A list sent whole says what is gone by leaving it out; one that only adds says nothing about the rest. */
-  const withdraw = (from: Map<string, { withdrawn: string | null }>, kept: Set<string>, when: string | null): void => {
-    for (const [name, entry] of from) if (!kept.has(name)) entry.withdrawn ??= when;
-  };
 
   const loadFile = (raw: unknown, when: string | null, trigger: LoadedUse | null): string | null => {
     const file = isRec(raw) ? str(raw.path) : null;
@@ -243,53 +231,38 @@ async function readTranscript(filePath: string) {
       case 'instructions': {
         instructionsRecorded = true;
         const files = Array.isArray(a.files) ? a.files : [];
-        const kept = new Set(files.map((f) => loadFile(f, when, null)).filter((p): p is string => p !== null));
+        const listed = files.map((f) => loadFile(f, when, null)).filter((p): p is string => p !== null);
         // `changed` lists only what differs from what the session already had.
         if (a.changed !== true) {
-          for (const [name, file] of instructions) {
-            if (!file.trigger && !kept.has(name)) file.withdrawn ??= when;
-          }
+          withdraw(instructions, leftOut(instructions, listed).filter((name) => !instructions.get(name)?.trigger), when);
         }
-        for (const name of strings(a.removed)) {
-          const file = instructions.get(name);
-          if (file) file.withdrawn ??= when;
-        }
+        withdraw(instructions, strings(a.removed), when);
         break;
       }
       case 'nested_memory': {
         const file = str(a.path);
         const isRule = isRec(a.content) && a.content.isRule === true;
         const toolUseId = file ? calls.broughtIn(file, str(a.displayPath), isRule) : null;
-        loadFile(a.content, when, { at: when, toolUseId, uuid: null });
+        loadFile(a.content, when, { toolUseId, uuid: null });
         break;
       }
       case 'skill_listing': {
         const names = strings(a.names);
-        const content = str(a.content) ?? '';
-        const listed = skillEntries(content, names);
+        const listed = skillEntries(str(a.content) ?? '', names);
         for (const name of names) {
           const entry = listed.get(name);
           const known = skills.get(name);
-          if (known) {
-            known.withdrawn = null;
-            known.alias = entry?.alias ?? known.alias;
-            known.description = entry?.description ?? known.description;
-            known.chars = entry?.chars ?? known.chars;
-          } else {
-            skills.set(name, {
-              name,
-              alias: entry?.alias ?? null,
-              description: entry?.description ?? null,
-              offered: true,
-              since: when,
-              withdrawn: null,
-              uses: [],
-              recorded: null,
-              chars: entry?.chars ?? 0,
-            });
-          }
+          skills.set(name, {
+            name,
+            alias: entry?.alias ?? known?.alias ?? null,
+            description: entry?.description ?? known?.description ?? null,
+            offered: true,
+            withdrawn: null,
+            uses: [],
+            recorded: null,
+          });
         }
-        if (a.isInitial === true) withdraw(skills, new Set(names), when);
+        if (a.isInitial === true) withdraw(skills, leftOut(skills, names), when);
         break;
       }
       case 'dynamic_skill': {
@@ -309,48 +282,38 @@ async function readTranscript(filePath: string) {
             name,
             description: description || (known?.description ?? ''),
             builtIn: builtIn ? builtIn.has(name) : (known?.builtIn ?? null),
-            since: known?.since ?? when,
             withdrawn: null,
             uses: [],
           });
         });
-        if (a.isInitial === true) withdraw(agents, new Set(names), when);
-        for (const name of strings(a.removedTypes)) {
-          const known = agents.get(name);
-          if (known) known.withdrawn ??= when;
-        }
+        if (a.isInitial === true) withdraw(agents, leftOut(agents, names), when);
+        withdraw(agents, strings(a.removedTypes), when);
         break;
       }
       case 'mcp_instructions_delta': {
         const names = strings(a.addedNames);
         const blocks = strings(a.addedBlocks);
         // Removals first: a server that changed its text is in both lists.
-        for (const name of strings(a.removedNames)) {
-          const known = servers.get(name);
-          if (known) known.withdrawn ??= when;
-        }
+        withdraw(servers, strings(a.removedNames), when);
         names.forEach((name, i) => {
           const block = blocks.length === names.length ? blocks[i] : '';
           const text = block.startsWith(`## ${name}\n`) ? block.slice(name.length + 4) : block;
-          const known = servers.get(name);
-          servers.set(name, { name, text, since: known?.since ?? when, withdrawn: null });
+          servers.set(name, { name, text, withdrawn: null });
         });
         break;
       }
       case 'output_style':
-      case 'output_style_instructions':
         outputStyle = str(a.style) ?? outputStyle;
         break;
     }
   };
 
-  const readUser = (o: RawLine, when: string | null): void => {
-    const uuid = str(o.uuid);
-    const text = userText(o);
+  const readUser = (o: RawLine): void => {
+    const text = queuedText(isRec(o.message) ? o.message.content : null) ?? '';
     const command = o.isMeta === true ? null : (/<command-name>\/?([^<]+)<\/command-name>/.exec(text)?.[1]?.trim() ?? null);
     if (command && text.trimStart().startsWith('<command-')) {
       lastCommand = command;
-      push(skillUses, command, { at: when, toolUseId: null, uuid });
+      skillUses.push({ called: command, use: { toolUseId: null, uuid: str(o.uuid) } });
       return;
     }
     const result = isRec(o.toolUseResult) ? o.toolUseResult : null;
@@ -372,34 +335,28 @@ async function readTranscript(filePath: string) {
     });
   };
 
-  const readCalls = (o: RawLine, when: string | null): void => {
-    const content = isRec(o.message) && Array.isArray(o.message.content) ? o.message.content : [];
-    for (const b of content) {
-      if (!isRec(b) || b.type !== 'tool_use' || !isRec(b.input)) continue;
-      const toolUseId = str(b.id);
-      if (!toolUseId) continue;
-      const use: LoadedUse = { at: when, toolUseId, uuid: null };
-      if (b.name === 'Skill') {
-        const name = str(b.input.skill)?.replace(/^\//, '');
-        if (!name) continue;
-        calledSkill.set(toolUseId, name);
-        push(skillUses, name, use);
-      } else if (b.name === 'Agent' || b.name === 'Task') {
-        push(agentUses, str(b.input.subagent_type) ?? 'general-purpose', use);
+  const readCalls = (o: RawLine): void => {
+    for (const { id, name, input } of toolCalls(o)) {
+      const use: LoadedUse = { toolUseId: id, uuid: null };
+      if (name === 'Skill') {
+        const called = str(input.skill)?.replace(/^\//, '');
+        if (!called) continue;
+        calledSkill.set(id, called);
+        skillUses.push({ called, use });
+      } else if (name === 'Agent' || name === 'Task') {
+        agentUses.push({ called: str(input.subagent_type) ?? 'general-purpose', use });
       }
     }
   };
 
   const isReplay = replayFilter();
   for await (const line of streamLines(filePath)) {
-    const wanted = WANTED.some((w) => line.includes(w)) || line.includes(BASE_DIRECTORY);
-    if (wanted) {
+    if (WANTED.test(line)) {
       const o = safeParse(line);
       if (o && !isReplay(o)) {
-        const when = str(o.timestamp);
-        if (o.type === 'attachment' && isRec(o.attachment)) readAttachment(o.attachment, when);
-        else if (o.type === 'user') readUser(o, when);
-        else if (o.type === 'assistant') readCalls(o, when);
+        if (o.type === 'attachment' && isRec(o.attachment)) readAttachment(o.attachment, str(o.timestamp));
+        else if (o.type === 'user') readUser(o);
+        else if (o.type === 'assistant') readCalls(o);
       }
     }
     calls.line(line);
@@ -422,29 +379,20 @@ async function readTranscript(filePath: string) {
     if (name) skills.get(name)!.recorded = recorded;
     // Never offered, and it ran: only the user can start a skill that hides
     // itself from the model. A command that is no skill never gets here.
-    else if (skillUses.has(called) && (recorded.folder || recorded.kind)) {
+    else if (skillUses.some((u) => u.called === called) && (recorded.folder || recorded.kind)) {
       skills.set(called, {
         name: called,
         alias: null,
         description: null,
         offered: false,
-        since: null,
         withdrawn: null,
         uses: [],
         recorded,
-        chars: 0,
       });
     }
   }
-  for (const [called, uses] of skillUses) {
-    const name = listedAs(called);
-    if (name) skills.get(name)!.uses.push(...uses);
-  }
-  for (const skill of skills.values()) skill.uses.sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''));
-  for (const [name, uses] of agentUses) {
-    const agent = agents.get(name);
-    if (agent) agent.uses = uses;
-  }
+  for (const { called, use } of skillUses) skills.get(listedAs(called) ?? '')?.uses.push(use);
+  for (const { called, use } of agentUses) agents.get(called)?.uses.push(use);
 
   return { instructionsRecorded, instructions, skills, agents, servers, outputStyle };
 }
@@ -463,16 +411,17 @@ async function diskState(file: Omit<LoadedInstruction, 'disk'>): Promise<LoadedI
 
 export async function loadedContext(filePath: string, cwd: string, dataRoot: string): Promise<LoadedContextResponse> {
   const read = await readTranscript(filePath);
-  const skills = [...read.skills.values()];
-  const [instructions, origins] = await Promise.all([
+  const [instructions, files] = await Promise.all([
     Promise.all([...read.instructions.values()].map(async (f) => ({ ...f, disk: await diskState(f) }))),
-    skillOrigins(skills, cwd, dataRoot),
+    skillFiles(cwd, dataRoot),
   ]);
   return {
     instructionsRecorded: read.instructionsRecorded,
     instructions,
-    skills: skills.map(({ recorded: _, chars: __, ...skill }) => ({ ...skill, ...origins.get(skill.name)! })),
-    skillListChars: skills.reduce((n, s) => n + (s.withdrawn === null ? s.chars : 0), 0),
+    skills: [...read.skills.values()].map(({ recorded, ...skill }) => ({
+      ...skill,
+      ...originOf(skill, recorded, files, dataRoot),
+    })),
     agents: [...read.agents.values()],
     serverInstructions: [...read.servers.values()],
     outputStyle: read.outputStyle,

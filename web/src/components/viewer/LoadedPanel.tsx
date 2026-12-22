@@ -5,30 +5,24 @@ import type {
   LoadedSkill,
   LoadedUse,
   SkillOrigin,
-  Turn,
 } from '@claude-history/shared';
 import { CHARS_PER_TOKEN, sinceLoaded } from '@claude-history/shared';
 import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useMemo, useState } from 'react';
 import { api } from '../../api/client.ts';
+import { useFileRead } from '../../api/useFileRead.ts';
 import { formatTokens } from '../../lib/cost.ts';
 import { normalisePath, refBasename } from '../../lib/fileRefs.ts';
 import { formatDateTime } from '../../lib/format.ts';
 import { lineDiff } from '../../lib/lineDiff.ts';
 import { toGitFileDiff } from '../../lib/toolDiff.ts';
+import { jumpClass } from '../controlClass.ts';
 import { Fold } from '../Fold.tsx';
 import { FoldHeader } from '../FoldHeader.tsx';
 import { FileDiffBody } from '../git/DiffView.tsx';
 import { Chip } from './Chip.tsx';
 import { FileRefChip } from './FileRefLink.tsx';
-
-/** Where a use of something is, as the page can go to it. */
-interface Place {
-  toolUseId: string | null;
-  uuid: string | null;
-}
-
-type GoTo = (place: Place) => void;
+import { useSubagents } from './SubagentContext.ts';
 
 const approxTokens = (chars: number): string => `≈${formatTokens(Math.round(chars / CHARS_PER_TOKEN))} tokens`;
 
@@ -118,33 +112,43 @@ function Withdrawn({ when }: { when: string | null }) {
 }
 
 /**
- * Goes to each use in turn, and says which one the next press goes to — the
+ * Goes to each place in turn, and says which one the next press goes to — the
  * mentions panel's control, for the same reason: the panel knows exactly where
  * they are, and a search for the name would find every time it was only named.
+ *
+ * Nothing at all where the conversation draws none of them.
  */
-function UsesButton({ uses, onGoTo }: { uses: Place[]; onGoTo: GoTo }) {
+function PlacesButton({ places, label, title }: { places: LoadedUse[]; label: (at: number, of: number) => string; title: string }) {
+  const conversation = useSubagents();
   const [next, setNext] = useState(0);
-  if (uses.length === 0) return null;
-  const at = next % uses.length;
+  if (!conversation) return null;
+  const drawn = places.filter(({ toolUseId, uuid }) =>
+    toolUseId !== null ? conversation.hasCall(toolUseId) : uuid !== null && conversation.hasMessage(uuid),
+  );
+  if (drawn.length === 0) return null;
+  const at = next % drawn.length;
+  const { toolUseId, uuid } = drawn[at];
   return (
     <button
       type="button"
       onClick={() => {
-        onGoTo(uses[at]);
+        if (toolUseId !== null) conversation.goToCall(toolUseId);
+        else if (uuid !== null) conversation.goToMessage(uuid);
         setNext(at + 1);
       }}
-      title={uses.length > 1 ? `Go to use ${at + 1} of ${uses.length} — press again for the next` : 'Go to where it was used'}
-      className="shrink-0 cursor-pointer rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] text-[var(--text-dim)] tabular-nums hover:border-[var(--text-dim)] hover:text-[var(--text)] max-md:min-h-10 max-md:px-3"
+      title={title}
+      className={jumpClass}
     >
-      {uses.length > 1 ? `↓ ${at + 1}/${uses.length} uses` : '↓ 1 use'}
+      {label(at + 1, drawn.length)}
     </button>
   );
 }
 
-/** What changed in the file since, read from disk only when somebody asks. */
+const usesLabel = (at: number, of: number): string => (of > 1 ? `↓ ${at}/${of} uses` : '↓ 1 use');
+
+/** What changed in the file since. Mounted by its fold, so the disk is read only when somebody asks. */
 function DiffSince({ sessionId, file }: { sessionId: string; file: LoadedInstruction }) {
-  // The file viewer's own key: the two show the same file and must agree on it.
-  const now = useQuery({ queryKey: ['file', sessionId, file.path], queryFn: () => api.fileRead(sessionId, file.path) });
+  const now = useFileRead(sessionId, file.path);
   const result = useMemo(() => {
     if (now.data?.text == null || now.data.truncated) return null;
     const texts = sinceLoaded(file.text, now.data.text);
@@ -185,20 +189,7 @@ function DiffSince({ sessionId, file }: { sessionId: string; file: LoadedInstruc
   );
 }
 
-function InstructionRow({
-  file,
-  largest,
-  sessionId,
-  trigger,
-  onGoTo,
-}: {
-  file: LoadedInstruction;
-  largest: number;
-  sessionId: string;
-  /** What brought it in, where the conversation shows it. */
-  trigger: Place[];
-  onGoTo: GoTo;
-}) {
+function InstructionRow({ file, largest, sessionId }: { file: LoadedInstruction; largest: number; sessionId: string }) {
   const name = refBasename(file.path);
   const type = FILE_TYPE[file.type] ?? { label: file.type, title: 'Claude Code’s own word for it' };
   const disk = DISK[file.disk];
@@ -231,15 +222,8 @@ function InstructionRow({
             style={{ width: `${(file.text.length / Math.max(largest, 1)) * 100}%` }}
           />
         </span>
-        {trigger.length > 0 && (
-          <button
-            type="button"
-            onClick={() => onGoTo(trigger[0])}
-            title="Go to the call that brought it in"
-            className="shrink-0 cursor-pointer rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] hover:border-[var(--text-dim)] hover:text-[var(--text)] max-md:min-h-10 max-md:px-3"
-          >
-            ↓ here
-          </button>
+        {file.trigger && (
+          <PlacesButton places={[file.trigger]} label={() => '↓ here'} title="Go to the call that brought it in" />
         )}
       </div>
       {(file.changes > 0 || file.withdrawn !== null) && (
@@ -267,13 +251,11 @@ function InstructionRow({
 function OfferedRow({
   name,
   uses,
-  onGoTo,
   mark,
   children,
 }: {
   name: string;
-  uses: Place[];
-  onGoTo: GoTo;
+  uses: LoadedUse[];
   mark: ReactNode;
   children: ReactNode;
 }) {
@@ -291,7 +273,7 @@ function OfferedRow({
           {open ? '▾' : '▸'} <span className="font-mono break-all">{name}</span>
         </FoldHeader>
         {mark}
-        <UsesButton uses={uses} onGoTo={onGoTo} />
+        <PlacesButton places={uses} label={usesLabel} title="Go to where it was used — press again for the next use" />
       </div>
       {open && (
         <div className="mt-0.5 mb-1.5 ml-4 space-y-1.5 border-l border-[var(--border)] pl-2.5 text-[11px] text-[var(--text-dim)]">
@@ -302,14 +284,13 @@ function OfferedRow({
   );
 }
 
-function SkillRow({ skill, uses, onGoTo }: { skill: LoadedSkill; uses: Place[]; onGoTo: GoTo }) {
+function SkillRow({ skill }: { skill: LoadedSkill }) {
   // The group above already says which plugin it is.
   const grouped = skill.origin === 'plugin' || skill.origin === 'claude-ai' || skill.origin === 'unknown';
   return (
     <OfferedRow
       name={grouped ? skill.name.slice(skill.name.indexOf(':') + 1) : skill.name}
-      uses={uses}
-      onGoTo={onGoTo}
+      uses={skill.uses}
       mark={
         skill.offered ? (
           <Withdrawn when={skill.withdrawn} />
@@ -337,17 +318,7 @@ function SkillRow({ skill, uses, onGoTo }: { skill: LoadedSkill; uses: Place[]; 
   );
 }
 
-function SkillGroups({
-  skills,
-  projectPath,
-  placesOf,
-  onGoTo,
-}: {
-  skills: LoadedSkill[];
-  projectPath: string;
-  placesOf: (uses: LoadedUse[]) => Place[];
-  onGoTo: GoTo;
-}) {
+function SkillGroups({ skills, projectPath }: { skills: LoadedSkill[]; projectPath: string }) {
   const groups = useMemo(() => {
     const byLabel = new Map<string, LoadedSkill[]>();
     const ordered = [...skills].sort((a, b) => ORIGIN_ORDER.indexOf(a.origin) - ORIGIN_ORDER.indexOf(b.origin));
@@ -367,19 +338,18 @@ function SkillGroups({
         defaultOpen={group[0].origin !== 'bundled'}
       >
         {group.map((s) => (
-          <SkillRow key={s.name} skill={s} uses={placesOf(s.uses)} onGoTo={onGoTo} />
+          <SkillRow key={s.name} skill={s} />
         ))}
       </Fold>
     );
   });
 }
 
-function AgentRow({ agent, uses, onGoTo }: { agent: LoadedAgent; uses: Place[]; onGoTo: GoTo }) {
+function AgentRow({ agent }: { agent: LoadedAgent }) {
   return (
     <OfferedRow
       name={agent.name}
-      uses={uses}
-      onGoTo={onGoTo}
+      uses={agent.uses}
       mark={
         <>
           {agent.builtIn === false && (
@@ -409,6 +379,10 @@ function ServerRow({ server }: { server: LoadedServerInstructions }) {
   );
 }
 
+/** A skill as the list Claude was given words it. */
+const listEntry = ({ name, alias, description }: LoadedSkill): string =>
+  `- ${name}${alias ? ` (${alias})` : ''}${description ? `: ${description}` : ''}\n`;
+
 /** The characters of what was still in force at the end: what was withdrawn is listed, and weighs nothing. */
 function weigh<T extends { withdrawn: string | null }>(items: T[], textOf: (item: T) => string): number {
   return items.reduce((n, item) => n + (item.withdrawn === null ? textOf(item).length : 0), 0);
@@ -423,54 +397,23 @@ function weigh<T extends { withdrawn: string | null }>(items: T[], textOf: (item
  * the session itself was told, off its own transcript — see AI_VIEWER.md, "What
  * the session was given".
  */
-export function LoadedPanel({
-  sessionId,
-  projectPath,
-  turns,
-  onGoTo,
-}: {
-  sessionId: string;
-  projectPath: string;
-  turns: Turn[];
-  onGoTo: GoTo;
-}) {
+export function LoadedPanel({ sessionId, projectPath }: { sessionId: string; projectPath: string }) {
   // Under the session's own key, so whatever refreshes the conversation refreshes this.
   const query = useQuery({ queryKey: ['session', sessionId, 'loaded'], queryFn: () => api.loadedContext(sessionId) });
-
-  /** What the conversation draws: a jump to anything else would land nowhere. */
-  const drawn = useMemo(() => {
-    const ids = new Set<string>();
-    for (const turn of turns) {
-      for (const item of turn.items) {
-        ids.add(item.uuid);
-        for (const alias of item.aliasUuids) ids.add(alias);
-        for (const b of item.blocks) if (b.kind === 'tool') ids.add(b.toolUseId);
-      }
-    }
-    return ids;
-  }, [turns]);
-  const placesOf = (uses: LoadedUse[]): Place[] => uses.filter((u) => drawn.has(u.toolUseId ?? u.uuid ?? ''));
 
   if (query.isPending) return <div className="p-3 text-[12px] text-[var(--text-dim)]">Reading what was loaded…</div>;
   if (query.isError) {
     return <div className="p-3 text-[12px] text-amber-300">What was loaded could not be read: {String(query.error)}</div>;
   }
 
-  const { instructions, instructionsRecorded, skills, skillListChars, agents, serverInstructions, outputStyle } = query.data;
+  const { instructions, instructionsRecorded, skills, agents, serverInstructions, outputStyle } = query.data;
   const atStart = instructions.filter((f) => f.trigger === null);
   const onTheWay = instructions.filter((f) => f.trigger !== null);
   const largest = Math.max(0, ...instructions.map((f) => f.text.length));
   const fileRow = (file: LoadedInstruction) => (
-    <InstructionRow
-      key={file.path}
-      file={file}
-      largest={largest}
-      sessionId={sessionId}
-      trigger={file.trigger ? placesOf([file.trigger]) : []}
-      onGoTo={onGoTo}
-    />
+    <InstructionRow key={file.path} file={file} largest={largest} sessionId={sessionId} />
   );
-  const offered = skills.filter((s) => s.offered && s.withdrawn === null).length;
+  const offered = skills.filter((s) => s.offered && s.withdrawn === null);
 
   return (
     <div className="px-4 py-3">
@@ -504,8 +447,8 @@ export function LoadedPanel({
       </Section>
 
       {skills.length > 0 && (
-        <Section title="Skills" note={`${offered} offered · the list is ${approxTokens(skillListChars)}`}>
-          <SkillGroups skills={skills} projectPath={projectPath} placesOf={placesOf} onGoTo={onGoTo} />
+        <Section title="Skills" note={`${offered.length} offered · the list is ${approxTokens(weigh(offered, listEntry))}`}>
+          <SkillGroups skills={skills} projectPath={projectPath} />
           <p className="mt-1 text-[10px] text-[var(--text-dim)]/70">
             What Claude could choose from. A skill that only you can start is not on the list, so it is missing here
             unless it was used.
@@ -519,7 +462,7 @@ export function LoadedPanel({
           note={`${agents.filter((a) => a.withdrawn === null).length} offered · ${approxTokens(weigh(agents, (a) => a.description))}`}
         >
           {agents.map((a) => (
-            <AgentRow key={a.name} agent={a} uses={placesOf(a.uses)} onGoTo={onGoTo} />
+            <AgentRow key={a.name} agent={a} />
           ))}
         </Section>
       )}

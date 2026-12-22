@@ -29,15 +29,19 @@ interface SkillFile {
 /** The prefix Claude Code gives the skills claude.ai syncs down, plugins aside. */
 const SYNCED_PREFIX = 'anthropic-skills';
 
-type Origin = Pick<LoadedSkill, 'origin' | 'source' | 'evidence' | 'folders'>;
+/** Where a skill came from, as far as anything says. */
+export type SkillSource = Pick<LoadedSkill, 'origin' | 'source' | 'evidence' | 'folders'>;
 
-async function entries(dir: string): Promise<string[]> {
+async function entries(dir: string, recursive = false): Promise<string[]> {
   try {
-    return await fsp.readdir(dir);
+    return await fsp.readdir(dir, { recursive });
   } catch {
     return []; // most of these folders do not exist, and that is the ordinary case
   }
 }
+
+/** What comes before the colon of a name: a plugin, or the subfolder of a command. */
+const prefixOf = (name: string): string | null => (name.includes(':') ? name.slice(0, name.indexOf(':')) : null);
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
 
@@ -46,7 +50,7 @@ const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
  * Not a YAML parser — it feeds a comparison, and a spelling it cannot read costs
  * a row its `matched`, never its origin.
  */
-export function frontmatterDescription(text: string): string {
+function frontmatterDescription(text: string): string {
   const front = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1];
   if (front === undefined) return '';
   const lines = front.split(/\r?\n/);
@@ -95,7 +99,7 @@ function upwards(dir: string): string[] {
 }
 
 /** The skill files this machine has for a session that ran in `cwd`, by the name each is offered under. */
-async function skillFiles(cwd: string, dataRoot: string): Promise<Map<string, SkillFile[]>> {
+export async function skillFiles(cwd: string, dataRoot: string): Promise<Map<string, SkillFile[]>> {
   const found = new Map<string, SkillFile[]>();
   const add = async (name: string, file: string, origin: SkillOrigin, source: string | null): Promise<void> => {
     let text: string;
@@ -107,22 +111,20 @@ async function skillFiles(cwd: string, dataRoot: string): Promise<Map<string, Sk
     const entry: SkillFile = { folder: path.dirname(file), origin, source, description: frontmatterDescription(text) };
     found.set(name, [...(found.get(name) ?? []), entry]);
   };
-  const addAll = async (skillsDir: string, prefix: string, origin: SkillOrigin, source: string | null): Promise<void> => {
-    for (const name of await entries(skillsDir)) {
-      await add(prefix + name, path.join(skillsDir, name, 'SKILL.md'), origin, source);
-    }
+  const addSkills = async (dir: string, prefix: string, origin: SkillOrigin, source: string | null): Promise<void> => {
+    for (const name of await entries(dir)) await add(prefix + name, path.join(dir, name, 'SKILL.md'), origin, source);
   };
-  /** Commands are the older form of a skill, one file each, and are offered in the same list. */
-  const addCommands = async (dir: string, prefix: string, origin: SkillOrigin, source: string | null): Promise<void> => {
-    let dirents;
-    try {
-      dirents = await fsp.readdir(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const d of dirents) {
-      if (d.isDirectory()) await addCommands(path.join(dir, d.name), `${prefix}${d.name}:`, origin, source);
-      else if (d.name.endsWith('.md')) await add(prefix + d.name.slice(0, -3), path.join(dir, d.name), origin, source);
+  /**
+   * What a folder laid out as Claude Code expects brings: its skills, and its
+   * commands, the older form of one. Those are a file each, named by where it
+   * is — `frontend/build.md` is `frontend:build` — and offered in the same list.
+   */
+  const addRoot = async (root: string, prefix: string, origin: SkillOrigin, source: string | null): Promise<void> => {
+    await addSkills(path.join(root, 'skills'), prefix, origin, source);
+    const commands = path.join(root, 'commands');
+    for (const file of await entries(commands, true)) {
+      if (!file.endsWith('.md')) continue;
+      await add(prefix + file.slice(0, -3).replaceAll(path.sep, ':'), path.join(commands, file), origin, source);
     }
   };
 
@@ -130,27 +132,23 @@ async function skillFiles(cwd: string, dataRoot: string): Promise<Map<string, Sk
     const claude = path.join(dir, '.claude');
     // The data folder is a `.claude` too, and it is the user's rather than a project's.
     if (path.resolve(claude).toLowerCase() === path.resolve(dataRoot).toLowerCase()) continue;
-    await addAll(path.join(claude, 'skills'), '', 'project', dir);
-    await addCommands(path.join(claude, 'commands'), '', 'project', dir);
+    await addRoot(claude, '', 'project', dir);
   }
-  await addAll(path.join(dataRoot, 'skills'), '', 'user', null);
-  await addCommands(path.join(dataRoot, 'commands'), '', 'user', null);
+  await addRoot(dataRoot, '', 'user', null);
 
   for (const account of await entries(path.join(dataRoot, 'skills', 'synced'))) {
-    await addAll(path.join(dataRoot, 'skills', 'synced', account), `${SYNCED_PREFIX}:`, 'claude-ai', null);
+    await addSkills(path.join(dataRoot, 'skills', 'synced', account), `${SYNCED_PREFIX}:`, 'claude-ai', null);
   }
   const syncedPlugins = path.join(dataRoot, 'plugins', 'synced');
   for (const account of await entries(syncedPlugins)) {
     for (const dir of await entries(path.join(syncedPlugins, account))) {
       // `name~g3` is the third generation of `name`, not another plugin.
       const plugin = dir.replace(/~g\d+$/, '');
-      await addAll(path.join(syncedPlugins, account, dir, 'skills'), `${plugin}:`, 'plugin', plugin);
-      await addCommands(path.join(syncedPlugins, account, dir, 'commands'), `${plugin}:`, 'plugin', plugin);
+      await addRoot(path.join(syncedPlugins, account, dir), `${plugin}:`, 'plugin', plugin);
     }
   }
   for (const { plugin, installPath } of await installedPlugins(dataRoot)) {
-    await addAll(path.join(installPath, 'skills'), `${plugin}:`, 'plugin', plugin);
-    await addCommands(path.join(installPath, 'commands'), `${plugin}:`, 'plugin', plugin);
+    await addRoot(installPath, `${plugin}:`, 'plugin', plugin);
   }
   return found;
 }
@@ -198,12 +196,12 @@ const inside = (child: string, parent: string): boolean => {
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 };
 
-function recordedOrigin(name: string, recorded: RecordedSkill, dataRoot: string): Origin | null {
+function recordedOrigin(name: string, recorded: RecordedSkill, dataRoot: string): SkillSource | null {
   const { folder, kind } = recorded;
   // That it ran is all there is, and a prefix is no evidence: a command in a
   // subfolder has one too. The disk knows better.
   if (!folder && !kind) return null;
-  const plugin = name.includes(':') ? name.slice(0, name.indexOf(':')) : null;
+  const plugin = prefixOf(name);
   const project = folder ? /^(.*)[\\/]\.claude[\\/]skills[\\/]/i.exec(folder)?.[1] : undefined;
   let origin: SkillOrigin | null = null;
   // The folder first: the CLI's word calls a skill claude.ai synced down a plugin's.
@@ -225,41 +223,32 @@ function recordedOrigin(name: string, recorded: RecordedSkill, dataRoot: string)
   };
 }
 
-/** Where each of these skills came from, by name. */
-export async function skillOrigins(
-  skills: Array<{ name: string; description: string | null; recorded: RecordedSkill | null }>,
-  cwd: string,
+/** Where a skill came from: what the transcript says, or the best of the files that carry its name. */
+export function originOf(
+  { name, description }: { name: string; description: string | null },
+  recorded: RecordedSkill | null,
+  files: Map<string, SkillFile[]>,
   dataRoot: string,
-): Promise<Map<string, Origin>> {
-  const files = await skillFiles(cwd, dataRoot);
-  const out = new Map<string, Origin>();
-  for (const { name, description, recorded } of skills) {
-    const said = recorded ? recordedOrigin(name, recorded, dataRoot) : null;
-    if (said) {
-      out.set(name, said);
-      continue;
-    }
-    const named = files.get(name) ?? [];
-    const matched = named.filter((f) => description !== null && sameDescription(description, f.description));
-    const best = matched.length > 0 ? matched : named;
-    if (best.length > 0) {
-      const { origin, source } = best[0];
-      out.set(name, {
-        origin,
-        source,
-        evidence: matched.length > 0 ? 'matched' : 'named',
-        folders: best.filter((f) => f.origin === origin && f.source === source).map((f) => f.folder),
-      });
-      continue;
-    }
-    const colon = name.indexOf(':');
-    const prefix = colon < 0 ? null : name.slice(0, colon);
-    out.set(name, {
-      origin: prefix === null ? 'bundled' : prefix === SYNCED_PREFIX ? 'claude-ai' : 'unknown',
-      source: prefix === SYNCED_PREFIX ? null : prefix,
-      evidence: 'assumed',
-      folders: [],
-    });
+): SkillSource {
+  const said = recorded && recordedOrigin(name, recorded, dataRoot);
+  if (said) return said;
+  const named = files.get(name) ?? [];
+  const matched = named.filter((f) => description !== null && sameDescription(description, f.description));
+  const best = matched.length > 0 ? matched : named;
+  if (best.length > 0) {
+    const { origin, source } = best[0];
+    return {
+      origin,
+      source,
+      evidence: matched.length > 0 ? 'matched' : 'named',
+      folders: best.filter((f) => f.origin === origin && f.source === source).map((f) => f.folder),
+    };
   }
-  return out;
+  const prefix = prefixOf(name);
+  return {
+    origin: prefix === null ? 'bundled' : prefix === SYNCED_PREFIX ? 'claude-ai' : 'unknown',
+    source: prefix === SYNCED_PREFIX ? null : prefix,
+    evidence: 'assumed',
+    folders: [],
+  };
 }

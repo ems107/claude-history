@@ -635,7 +635,6 @@ type Withdrawn = string | null;
 
 /** One use of a skill or an agent, as a place in the conversation to go to. */
 export interface LoadedUse {
-  at: string | null;
   /** Claude called it: the tool call. */
   toolUseId: string | null;
   /** Somebody typed it as a command: the line that says so. */
@@ -674,7 +673,6 @@ export interface LoadedSkill {
   description: string | null;
   /** False for one that was used without ever being on the list: a skill can hide itself from the model. */
   offered: boolean;
-  since: string | null;
   withdrawn: Withdrawn;
   uses: LoadedUse[];
   origin: SkillOrigin;
@@ -700,7 +698,6 @@ export interface LoadedAgent {
   description: string;
   /** Null where the CLI did not say. */
   builtIn: boolean | null;
-  since: string | null;
   withdrawn: Withdrawn;
   uses: LoadedUse[];
 }
@@ -709,7 +706,6 @@ export interface LoadedAgent {
 export interface LoadedServerInstructions {
   name: string;
   text: string;
-  since: string | null;
   withdrawn: Withdrawn;
 }
 
@@ -727,8 +723,6 @@ export interface LoadedContextResponse {
   /** In the order Claude was given them. */
   instructions: LoadedInstruction[];
   skills: LoadedSkill[];
-  /** Characters of the list, counting each skill still on it once, as it was last worded. */
-  skillListChars: number;
   agents: LoadedAgent[];
   serverInstructions: LoadedServerInstructions[];
   outputStyle: string | null;

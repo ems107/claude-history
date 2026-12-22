@@ -11,6 +11,8 @@ export interface ToolCallIndex {
    * scrolls nowhere is worse than no button.
    */
   drawn: Set<string>;
+  /** Every message it drew, for the same question, by each uuid a merged one answers to. */
+  messages: Set<string>;
   /** The uuid of a notice item → the call it is the answer to. */
   callOfNotice: Map<string, string>;
   /**
@@ -66,12 +68,15 @@ export interface ToolCallIndex {
  */
 export function buildToolCallIndex(turns: Turn[], subagents: SubagentMeta[]): ToolCallIndex {
   const drawn = new Set<string>();
+  const messages = new Set<string>();
   const results: { toolUseId: string; text: string }[] = [];
   const notices: { uuid: string; taskId: string | null; toolUseId: string | null }[] = [];
   const announced = new Set<string>();
 
   for (const turn of turns) {
     for (const item of turn.items) {
+      messages.add(item.uuid);
+      for (const alias of item.aliasUuids) messages.add(alias);
       for (const block of item.blocks) {
         if (block.kind === 'tool') {
           if (!block.toolUseId) continue;
@@ -113,5 +118,5 @@ export function buildToolCallIndex(turns: Turn[], subagents: SubagentMeta[]): To
     if (!answerOfCall.has(call)) answerOfCall.set(call, notice.uuid);
   }
 
-  return { drawn, callOfNotice, answerOfCall };
+  return { drawn, messages, callOfNotice, answerOfCall };
 }
