@@ -53,6 +53,9 @@ const MAX_RESULT_CHARS = 20_000;
  */
 const NOTIFICATION_ORIGIN = 'task-notification';
 
+/** What an answer says to the reader, as opposed to what it thought or ran. */
+const isProse = (b: ContentBlock): boolean => b.kind === 'text' || b.kind === 'narration';
+
 /** Stands in for the uuid of a line that carried none — never part of the message tree. */
 const GEN_UUID_PREFIX = 'gen-';
 
@@ -1663,6 +1666,7 @@ export async function parseTranscript(
         item.endTimestamp = str(o.timestamp) ?? item.endTimestamp;
       }
       if (Array.isArray(o.message.content)) {
+        const hadProse = item.blocks.some(isProse);
         for (const c of o.message.content) {
           if (!isRec(c)) continue;
           if (c.type === 'text' && typeof c.text === 'string' && c.text.trim()) {
@@ -1695,6 +1699,8 @@ export async function parseTranscript(
             mcp.call(toolName, str(o.timestamp), item.uuid);
           }
         }
+        const lineUuid = str(o.uuid);
+        if (!hadProse && lineUuid && lineUuid !== item.uuid && item.blocks.some(isProse)) item.proseUuid = lineUuid;
       }
     } else if (type === 'system') {
       const subtype = str(o.subtype) ?? '';

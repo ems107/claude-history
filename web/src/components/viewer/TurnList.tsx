@@ -177,6 +177,7 @@ export const TurnList = memo(function TurnList({
   onOpenAgent,
   footer,
   lastTurnInFlight = false,
+  onArrive = selectMessage,
   pending,
 }: {
   turns: Turn[];
@@ -208,6 +209,8 @@ export const TurnList = memo(function TurnList({
    * made clicking the same row twice do nothing after scrolling away from it.
    */
   jumpNonce?: number;
+  /** What marks the box a jump landed on. The drawer's is not the conversation's selection. */
+  onArrive?: (key: string | null) => void;
   /** The words a search matched, when the link came from one. */
   highlight?: MatchHighlight | null;
   /**
@@ -356,7 +359,7 @@ export const TurnList = memo(function TurnList({
       // only record: arriving from the search, from Prompts or from Starred, the
       // message you came for should still be the one the page is pointing at a
       // minute later — and it is then what Ctrl+F offers to search inside.
-      selectMessage(boxKeyOf(box));
+      onArrive(boxKeyOf(box));
 
       const hl = highlightRef.current;
       if (!hl) return;

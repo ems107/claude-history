@@ -1,5 +1,5 @@
 import { RECAP_SUBTYPE, type ContentBlock, type MessageItem, type PriceTable, type Turn as TurnType } from '@claude-history/shared';
-import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
+import { Fragment, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import type { ContextPoint, ContextTurn } from '../../lib/context.ts';
 import { type CostEntry, costEntries, costEntry, summariseRecache } from '../../lib/cost.ts';
 import { systemChars } from '../../lib/findInSession.ts';
@@ -122,37 +122,37 @@ function UserItem({
         // height is settled before anybody touches it, and the alternative was
         // `ctx 480k` hanging off the side of the screen.
         <div className="mb-1 flex items-center gap-2 text-[10px] font-semibold tracking-wider text-[var(--accent)] uppercase max-md:flex-wrap max-md:gap-x-1.5 max-md:gap-y-0.5">
-          <span>user</span>
-          {item.timestamp && (
-            <span className="font-normal text-[var(--text-dim)] normal-case" title={formatDateTimeFull(item.timestamp)}>
-              {formatDateTime(item.timestamp)} · {relativeTime(item.timestamp)}
-            </span>
-          )}
-          {/* Typed while Claude was working, so it sat in the queue until the
-              turn ended — which is why its clock reads EARLIER than the answer
-              above it. Without the chip that looks like a parsing error. */}
-          {item.queued && (
-            <span
-              className="rounded border border-[var(--border)] px-1 py-px font-normal text-[var(--text-dim)] normal-case"
-              title="Typed while Claude was working, so it waited in the queue and was sent when the turn ended. The time shown is when it was typed."
-            >
-              queued
-            </span>
-          )}
-          {/* Only `plan` is marked. Every other mode is the ordinary state of
-              affairs, and a chip for it would sit on every prompt ever sent. */}
-          {item.permissionMode === 'plan' && (
-            <span
-              className="rounded bg-violet-500/15 px-1 py-px font-semibold text-violet-300 normal-case"
-              title="Sent in plan mode: Claude could explore and design, but not edit files or run anything that changes the machine."
-            >
-              plan
-            </span>
-          )}
-          {/* An explicit spacer rather than `ml-auto` on the run: the actions
-              sit between the two, and only the spacer gives way to them. */}
-          <span className="flex-1" />
-          <MessageActions item={item} blocks={item.blocks} body={body} />
+          <MessageActions item={item} blocks={item.blocks} body={body}>
+            <span>user</span>
+            {item.timestamp && (
+              <span className="font-normal text-[var(--text-dim)] normal-case" title={formatDateTimeFull(item.timestamp)}>
+                {formatDateTime(item.timestamp)} · {relativeTime(item.timestamp)}
+              </span>
+            )}
+            {/* Typed while Claude was working, so it sat in the queue until the
+                turn ended — which is why its clock reads EARLIER than the answer
+                above it. Without the chip that looks like a parsing error. */}
+            {item.queued && (
+              <span
+                className="rounded border border-[var(--border)] px-1 py-px font-normal text-[var(--text-dim)] normal-case"
+                title="Typed while Claude was working, so it waited in the queue and was sent when the turn ended. The time shown is when it was typed."
+              >
+                queued
+              </span>
+            )}
+            {/* Only `plan` is marked. Every other mode is the ordinary state of
+                affairs, and a chip for it would sit on every prompt ever sent. */}
+            {item.permissionMode === 'plan' && (
+              <span
+                className="rounded bg-violet-500/15 px-1 py-px font-semibold text-violet-300 normal-case"
+                title="Sent in plan mode: Claude could explore and design, but not edit files or run anything that changes the machine."
+              >
+                plan
+              </span>
+            )}
+            {/* On a phone this row IS the header's, and the spacer splits it. */}
+            <span className="flex-1" />
+          </MessageActions>
           {/* Same trailing run as the assistant's: model, cost, context. */}
           <span className="flex items-center gap-2 max-md:flex-wrap max-md:gap-x-1.5">
             {models.length > 0 && (
@@ -353,19 +353,30 @@ function ToolGroup({
   );
 }
 
-function AssistantHeader({ item, costs, actions }: { item: MessageItem; costs: CostContext; actions?: ReactNode }) {
+function AssistantHeader({
+  item,
+  costs,
+  blocks,
+  body,
+}: {
+  item: MessageItem;
+  costs: CostContext;
+  blocks: ContentBlock[];
+  body: RefObject<HTMLDivElement | null>;
+}) {
   const entry = costEntry(item, costs.prices);
   return (
     // Wraps on a phone, for the reason spelled out on the prompt's header.
     <div className="mb-1 flex items-center gap-2 text-[10px] font-semibold tracking-wider text-[var(--text-dim)] uppercase max-md:flex-wrap max-md:gap-x-1.5 max-md:gap-y-0.5">
-      <span className="text-emerald-400/80">assistant</span>
-      {item.timestamp && (
-        <span className="font-normal normal-case" title={formatDateTimeFull(item.timestamp)}>
-          {formatDateTime(item.timestamp)} · {relativeTime(item.timestamp)}
-        </span>
-      )}
-      <span className="flex-1" />
-      {actions}
+      <MessageActions item={item} blocks={blocks} body={body}>
+        <span className="text-emerald-400/80">assistant</span>
+        {item.timestamp && (
+          <span className="font-normal normal-case" title={formatDateTimeFull(item.timestamp)}>
+            {formatDateTime(item.timestamp)} · {relativeTime(item.timestamp)}
+          </span>
+        )}
+        <span className="flex-1" />
+      </MessageActions>
       {/* Same trailing run as the prompt's: model, cost, context. */}
       <span className="flex items-center gap-2 max-md:flex-wrap max-md:gap-x-1.5">
         {item.model && (
@@ -418,11 +429,7 @@ function AssistantItem({
       side="assistant"
       bodyRef={body}
       header={
-        <AssistantHeader
-          item={item}
-          costs={costs}
-          actions={<MessageActions item={item} blocks={blocks} body={body} />}
-        />
+        <AssistantHeader item={item} costs={costs} blocks={blocks} body={body} />
       }
     >
       <Anchors item={item} />

@@ -359,7 +359,7 @@ inspector's are all consequences of one choice.
 ## The star on a message
 
 `MessageActions` is the toolbar in a bubble's header row, and the star is its
-last item — after the two copy buttons, so a set star sits right against the
+last item — after the copy buttons, so a set star sits right against the
 model and the pills, the part of the header that is always drawn; first in the
 row it floated alone in the middle of it whenever the copy buttons were hidden.
 Never on the bubble, though, which takes no `onClick` and
@@ -379,10 +379,28 @@ already animates that border for 2.5 s, so a deep link arriving would fight it.
   down it, and on a bubble's edge the growth carries the boundary out from under
   the pointer and back again, which flickers. One line of the header's own text,
   whatever it is set in, is the height; the padding paints outside it.
+- **The copy buttons float (`absolute`), the star does not.** In the flow, three
+  of them wrapped the date and the model as soon as a column was open beside the
+  conversation (a 776 px bubble grew its header from 19 to 30 px on hover). Where
+  there is no room they cover the date, on the bubble's own colour
+  (`--bubble-bg`), and then wrap: past the bubble's left edge nothing scrolls. A phone always draws them, so there they are in the flow.
 - **No `StarContext` means no star button**, the same contract `SubagentContext`
   states — and that is what keeps it out of the subagent drawer, which renders
   the same `TurnList` over a transcript whose uuids this session does not
   contain. The provider wraps the conversation's list alone.
+- **`⧉ Copy link` is the opposite case: the drawer has it too.** Its context
+  (`MessageLinkContext`) builds the URL, and an agent's message does have an
+  address — `?agent=` with `?agentMsg=` — so the page gives each transcript its
+  own provider. The link carries the anchor alone, never the panels or the
+  search words of whoever copied it, and its origin is the page's own: copied on
+  `127.0.0.1` it opens on this machine only. The uuid in it is a transcript
+  line's, which is what lets a Claude it is pasted to find the message on disk —
+  and the line with the words (`proseUuid`), not the thinking an answer often
+  starts with.
+  A bubble that is all thinking has no link: it exists only with thinking shown.
+- **Landing in the drawer rings the message without SELECTING it**
+  (`ringAgentMessage`): the find bar and the ring F5 restores read the
+  selection, and neither can resolve a uuid of another transcript.
 - **Starring invalidates `['stars']` and nothing else.** `['session', id]` is a
   re-parse of the whole transcript; see the reasoning and the storage in
   [AI_ARCHITECTURE.md](AI_ARCHITECTURE.md).

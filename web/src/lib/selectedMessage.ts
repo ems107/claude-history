@@ -17,6 +17,8 @@ import { anchorOfKey } from './highlight.ts';
 
 /** `msg:<uuid>` or `tool:<toolUseId>` — the key `boxKeyOf` reads off an element. */
 let selected: string | null = null;
+/** The ring in the subagent drawer — see `ringAgentMessage`. */
+let agentRing: string | null = null;
 const listeners = new Set<() => void>();
 
 /**
@@ -54,14 +56,27 @@ export function getSelectedMessage(): string | null {
  */
 export function applySelection(): void {
   for (const el of document.querySelectorAll('[data-selected]')) el.removeAttribute('data-selected');
-  if (!selected) return;
-  const { uuid, toolUseId } = anchorOfKey(selected);
-  const el = toolUseId
+  for (const key of [selected, agentRing]) if (key) ringOf(key)?.setAttribute('data-selected', '');
+}
+
+function ringOf(key: string): HTMLElement | null {
+  const { uuid, toolUseId } = anchorOfKey(key);
+  return toolUseId
     ? document.querySelector<HTMLElement>(`[data-tool-id="${CSS.escape(toolUseId)}"]`)
     : uuid
       ? document.getElementById(uuid)
       : null;
-  el?.setAttribute('data-selected', '');
+}
+
+/**
+ * The same ring on a message of the open subagent, and nothing more. It is not
+ * the conversation's selection: the find bar and the remembered slot read that
+ * one, and neither can resolve a uuid from another transcript — Ctrl+F would
+ * search a message it does not have, and F5 would jump to nothing.
+ */
+export function ringAgentMessage(key: string | null): void {
+  agentRing = key;
+  applySelection();
 }
 
 /** Null deselects — which is what a click on the empty space beside a message is. */

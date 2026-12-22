@@ -11,11 +11,11 @@ export type BubbleSide = 'user' | 'assistant';
  */
 const STYLES: Record<BubbleSide, { shell: string; tail: string }> = {
   user: {
-    shell: 'border-[var(--bubble-user-border)] bg-[var(--bubble-user-bg)]',
+    shell: 'border-[var(--bubble-user-border)] bg-[var(--bubble-bg)] [--bubble-bg:var(--bubble-user-bg)]',
     tail: '-right-1.5 border-t border-r border-[var(--bubble-user-border)] bg-[var(--bubble-user-bg)]',
   },
   assistant: {
-    shell: 'border-[var(--bubble-assistant-border)] bg-[var(--bubble-assistant-bg)]',
+    shell: 'border-[var(--bubble-assistant-border)] bg-[var(--bubble-bg)] [--bubble-bg:var(--bubble-assistant-bg)]',
     tail: '-left-1.5 border-b border-l border-[var(--bubble-assistant-border)] bg-[var(--bubble-assistant-bg)]',
   },
 };
@@ -24,6 +24,9 @@ const STYLES: Record<BubbleSide, { shell: string; tail: string }> = {
  * A chat bubble: full width (the assistant's markdown carries tables and code
  * blocks that a 70 %-wide column would squeeze), with the speaker told by the
  * colour and by which side the tail comes out of.
+ *
+ * `--bubble-bg` is this side's fill under one name, for a toolbar that has to
+ * cover what it floats over without knowing whose bubble it is in.
  *
  * `group/bubble` is on the shell so a hover toolbar inside can use
  * `group-hover/bubble:` — the same convention as the rename/pin buttons in the

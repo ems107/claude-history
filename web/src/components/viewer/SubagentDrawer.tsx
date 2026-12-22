@@ -1,9 +1,10 @@
 import type { PriceTable, Turn } from '@claude-history/shared';
 import { useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { api } from '../../api/client.ts';
 import { costEntries } from '../../lib/cost.ts';
 import { useFoldState } from '../../lib/folding.ts';
+import { ringAgentMessage } from '../../lib/selectedMessage.ts';
 import { turnActivity } from '../../lib/turnActivity.ts';
 import { ZOOM_DEFAULT } from '../../lib/viewPrefs.ts';
 import { CostPill } from './CostPill.tsx';
@@ -94,6 +95,10 @@ export function SubagentDrawer({
    */
   const messageCount = useMemo(() => turns.reduce((n, t) => n + t.items.length, 0), [turns]);
   const follow = useFollowBottom(agentId, { autoFollow: running, messageCount });
+
+  // The ring belongs to the jump that left it: closing the drawer, or opening an
+  // agent on nothing in particular, must not bring back an old one.
+  useEffect(() => () => ringAgentMessage(null), [agentId, scrollToTool, scrollToUuid]);
 
   // Where this one sits among the session's agents, so a drawer is not a dead
   // end: five agents sent out together are read one after another, and closing
@@ -199,6 +204,7 @@ export function SubagentDrawer({
                   scrollToTool={scrollToTool}
                   scrollToUuid={scrollToUuid}
                   jumpNonce={jumpNonce}
+                  onArrive={ringAgentMessage}
                   footer={workingFooter}
                   lastTurnInFlight={running}
                 />

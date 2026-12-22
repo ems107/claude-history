@@ -1014,6 +1014,13 @@ export interface MessageItem {
   uuid: string;
   /** Extra line uuids merged into this item (streamed assistant chunks). */
   aliasUuids: string[];
+  /**
+   * The alias whose line holds the first words the reader sees, when that is not
+   * `uuid` itself: an answer that thought first has its thinking on the first
+   * line and its text on a later one. For naming the message to somebody who
+   * will look the uuid up in the file.
+   */
+  proseUuid?: string;
   role: 'user' | 'assistant' | 'system';
   timestamp: string | null;
   /**

@@ -2,6 +2,7 @@ import type { ContentBlock, MessageItem } from '@claude-history/shared';
 import { type ReactNode, type RefObject, useState } from 'react';
 import { copyPlain, copyRich, renderedCopy } from '../../lib/clipboard.ts';
 import { blocksMarkdown, type ExportOptions } from '../../lib/exportMarkdown.ts';
+import { useMessageLink } from './MessageLinkContext.ts';
 import { useStars } from './StarContext.ts';
 
 /**
@@ -21,8 +22,19 @@ const COPY_OPTS: ExportOptions = {
 /** How long a copy button says it copied — the plan panel's borrows it. */
 export const FLASH_MS = 1500;
 
+// `hidden`, not `opacity-0`: invisible buttons still take their width, and
+// here that left a permanent gap in the header. It sits on each button rather
+// than on the row, because the star stays visible once it is set.
+// `max-md:inline-block` because Tailwind v4 compiles `hover:` inside
+// `@media (hover: hover)`: on a phone `group-hover/bubble` never fires, so
+// these were not merely hard to find, they were `display: none` for good —
+// and they are the only way to copy a message. Drawn always there instead, at
+// a size a thumb can hit.
+const COPY_BUTTON =
+  'hidden shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-normal tracking-normal text-[var(--text-dim)] normal-case group-hover/bubble:inline-block hover:bg-[var(--bg-hover)] hover:text-[var(--text)] max-md:inline-block max-md:px-2 max-md:py-1 max-md:text-xs';
+
 /**
- * The star and the two copy buttons on a message, revealed on hover like the
+ * The copy buttons, the link and the star on a message, revealed on hover like the
  * rename/pin buttons in the session header.
  *
  * "Copy" reads the HTML back out of the DOM node that is already on screen,
@@ -35,17 +47,69 @@ export function MessageActions({
   item,
   blocks,
   body,
+  children,
 }: {
   item: MessageItem;
   /** The blocks the bubble rendered — not necessarily all of the item's. */
   blocks: readonly ContentBlock[];
   /** The bubble's content node, for the formatted copy. */
   body: RefObject<HTMLDivElement | null>;
+  /** The left half of the header — role, date, chips — which the buttons float over. */
+  children: ReactNode;
 }) {
   return (
-    <CopyActions markdown={() => blocksMarkdown(item, blocks, COPY_OPTS)} body={body}>
-      <StarButton item={item} />
-    </CopyActions>
+    <>
+      {/* The copy buttons FLOAT over the left half of the header rather than
+          taking room in it. Three of them are wider than what a bubble has left
+          once a column is open beside the conversation, and in the flow they
+          wrapped the date and the model the moment the pointer arrived: the
+          header grew a line and the thread jumped. Where there is no room they
+          cover the date, hence the bubble's own colour behind them, and
+          `max-w-full` makes them wrap before they can leave the bubble by a
+          side nothing scrolls to. On a phone they are always drawn, so there
+          both halves dissolve into the header's own wrapping row. */}
+      <span className="relative flex flex-auto items-center gap-2 max-md:contents">
+        {children}
+        <span className="absolute top-0 right-0 max-w-full bg-[var(--bubble-bg)] max-md:static">
+          <CopyActions wrap markdown={() => blocksMarkdown(item, blocks, COPY_OPTS)} body={body}>
+            {/* A bubble that is all thinking exists only while thinking is
+                shown, so a link to it would usually land on nothing. */}
+            {blocks.some((b) => b.kind !== 'thinking') && <LinkButton uuid={item.proseUuid ?? item.uuid} />}
+          </CopyActions>
+        </span>
+      </span>
+      {/* In the flow, unlike the rest: a set star is always drawn and may not
+          sit on top of anything. */}
+      <span className="flex h-[1lh] items-center max-md:h-auto" onClick={(e) => e.stopPropagation()}>
+        <StarButton item={item} />
+      </span>
+    </>
+  );
+}
+
+/**
+ * The message's own address. Opening it lands on the message and leaves it
+ * selected; pasted to Claude it names the session and the transcript line, both
+ * of which are on this disk.
+ */
+function LinkButton({ uuid }: { uuid: string }) {
+  const link = useMessageLink();
+  const [done, setDone] = useState(false);
+  if (!link) return null;
+  return (
+    <button
+      type="button"
+      className={COPY_BUTTON}
+      title="Copy a link that opens this conversation at this message (or paste it to Claude to say which message you mean)"
+      onClick={() =>
+        void copyPlain(link(uuid)).then(() => {
+          setDone(true);
+          setTimeout(() => setDone(false), FLASH_MS);
+        })
+      }
+    >
+      {done ? 'Copied ✓' : '⧉ Copy link'}
+    </button>
   );
 }
 
@@ -97,13 +161,16 @@ function StarButton({ item }: { item: MessageItem }) {
 export function CopyActions({
   markdown,
   body,
+  wrap = false,
   children,
 }: {
   /** The source form, for the Markdown button. */
   markdown: () => string;
   /** The rendered node, whose HTML the formatted copy takes. */
   body: RefObject<HTMLDivElement | null>;
-  /** Anything that belongs in the same toolbar — the star, drawn after the buttons. */
+  /** Break into lines instead of overflowing, where the row floats and its height is free. */
+  wrap?: boolean;
+  /** Anything that belongs in the same toolbar, drawn after the buttons. */
   children?: ReactNode;
 }) {
   const [done, setDone] = useState<'rich' | 'md' | null>(null);
@@ -112,23 +179,7 @@ export function CopyActions({
     setTimeout(() => setDone(null), FLASH_MS);
   };
 
-  // `hidden`, not `opacity-0`: invisible buttons still take their width, and
-  // here that left a permanent gap in the header. It sits on each button rather
-  // than on the row, because the star stays visible once it is set.
-  // `max-md:inline-block` because Tailwind v4 compiles `hover:` inside
-  // `@media (hover: hover)`: on a phone `group-hover/bubble` never fires, so
-  // these were not merely hard to find, they were `display: none` for good —
-  // and they are the only way to copy a message. Drawn always there instead, at
-  // a size a thumb can hit.
-  const cls =
-    'hidden shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[10px] font-normal tracking-normal text-[var(--text-dim)] normal-case group-hover/bubble:inline-block hover:bg-[var(--bg-hover)] hover:text-[var(--text)] max-md:inline-block max-md:px-2 max-md:py-1 max-md:text-xs';
-
   return (
-    // The row sits right before the model/cost/context run, after a `flex-1`
-    // spacer that absorbs its width, so a button appearing shrinks the spacer
-    // instead of shoving those pills sideways exactly when the pointer is
-    // heading for them.
-    //
     // `h-[1lh]` is what stops the thread trembling under the pointer. The row
     // is a hover toolbar inside a line of 10 px text, and its tallest item —
     // the star, at `text-xs`, whose 16 px line box beats the header's 15 px —
@@ -146,10 +197,13 @@ export function CopyActions({
     // the header's height, and there the buttons are always drawn, so the
     // height is settled before anybody touches anything. Held to it, the row
     // would instead clip a 12px label into one line of 10px text.
-    <span className="flex h-[1lh] items-center gap-0.5 max-md:h-auto" onClick={(e) => e.stopPropagation()}>
+    <span
+      className={`flex items-center gap-0.5 max-md:h-auto ${wrap ? 'min-h-[1lh] flex-wrap justify-end max-md:justify-start' : 'h-[1lh]'}`}
+      onClick={(e) => e.stopPropagation()}
+    >
       <button
         type="button"
-        className={cls}
+        className={COPY_BUTTON}
         title="Copy this message with its formatting (paste into Word, Outlook, Jira…)"
         onClick={() => {
           const node = body.current;
@@ -165,16 +219,12 @@ export function CopyActions({
       </button>
       <button
         type="button"
-        className={cls}
+        className={COPY_BUTTON}
         title="Copy this message as Markdown source"
         onClick={() => void copyPlain(markdown()).then(() => flash('md'))}
       >
         {done === 'md' ? 'Copied ✓' : '⧉ Copy as Markdown'}
       </button>
-      {/* Last in the row, so a set star sits right against the model and the
-          pills — the part of the header that is always there. Put first, it
-          floated alone in the middle of the row whenever the copy buttons were
-          hidden. */}
       {children}
     </span>
   );

@@ -57,6 +57,7 @@ import { SessionHeader } from '../components/viewer/SessionHeader.tsx';
 import { SessionSheetSections } from '../components/viewer/SessionSheetSections.tsx';
 import { SideColumn } from '../components/viewer/SideColumn.tsx';
 import { SessionTerminal } from '../components/viewer/SessionTerminal.tsx';
+import { MessageLinkContext } from '../components/viewer/MessageLinkContext.ts';
 import { StarContext, type StarContextValue } from '../components/viewer/StarContext.ts';
 import { SubagentContext, type SubagentContextValue } from '../components/viewer/SubagentContext.ts';
 import { SubagentDrawer } from '../components/viewer/SubagentDrawer.tsx';
@@ -95,6 +96,14 @@ const AGENT_TOOL_PARAM = 'agentTool';
 const AGENT_MSG_PARAM = 'agentMsg';
 /** The request open beside the conversation: what Claude was sent for one reply. */
 const REQUEST_PARAM = 'request';
+
+/**
+ * An address somebody else can open, built from nothing but the anchor: the
+ * panels, the file and the search words in the current URL are this reader's.
+ */
+function sessionUrl(sessionId: string, params: Record<string, string>): string {
+  return `${window.location.origin}/session/${sessionId}?${new URLSearchParams(params)}`;
+}
 
 export function SessionViewPage() {
   const { id = '' } = useParams();
@@ -557,8 +566,17 @@ export function SessionViewPage() {
    * Which box the URL is asking to stand in, as the key a click produces — so
    * the two can be compared at all. `anchorOfKey` is the inverse and lives with
    * the prefixes; this is the only other place that needs to build one.
+   *
+   * A link may name any line of a merged answer, and a click always produces the
+   * bubble's own uuid, so an alias is resolved to that first.
    */
-  const anchorKey = tool ? `tool:${tool}` : msg ? `msg:${msg}` : null;
+  const msgBox = useMemo(() => {
+    if (!msg) return null;
+    for (const turn of session?.turns ?? EMPTY_TURNS)
+      for (const item of turn.items) if (item.uuid === msg || item.aliasUuids.includes(msg)) return item.uuid;
+    return msg;
+  }, [msg, session?.turns]);
+  const anchorKey = tool ? `tool:${tool}` : msgBox ? `msg:${msgBox}` : null;
   /**
    * Whether the remembered ring has been spent.
    *
@@ -713,6 +731,11 @@ export function SessionViewPage() {
     for (const s of stars.data ?? []) if (s.sessionId === id) set.add(s.uuid);
     return set;
   }, [stars.data, id]);
+  const messageLink = useCallback((uuid: string) => sessionUrl(id, { msg: uuid }), [id]);
+  const agentMessageLink = useCallback(
+    (uuid: string) => sessionUrl(id, { agent: agentId ?? '', [AGENT_MSG_PARAM]: uuid }),
+    [id, agentId],
+  );
   const starContext = useMemo<StarContextValue>(
     () => ({
       // The alias check is what makes this survive a re-parse: a star is stored
@@ -1798,31 +1821,33 @@ export function SessionViewPage() {
                       have. No context, no star button. The request opener is
                       the conversation's for the same reason: an agent's
                       requests are in its own file, and not wired yet. */}
-                  <StarContext value={starContext}>
-                    <RequestContext value={openRequest}>
-                      <TurnList
-                        // Keyed on the session: what the user unfolded here must not
-                        // carry over to the next session's segments and turns.
-                        key={id}
-                        turns={session.turns}
-                        requests={session.requests}
-                        showThinking={showThinking}
-                        expandTools={expandTools}
-                        fold={fold}
-                        expandSegments={expandSegments}
-                        scrollToUuid={anchorUuid}
-                        scrollToTool={anchorTool}
-                        jumpNonce={jumpNonce}
-                        highlight={highlight}
-                        find={finder.find}
-                        onFindMarks={finder.onFindMarks}
-                        onOpenAgent={openAgent}
-                        footer={workingFooter}
-                        lastTurnInFlight={isWorking(liveInfo) || isWaiting(liveInfo)}
-                        pending={pendingTurns}
-                      />
-                    </RequestContext>
-                  </StarContext>
+                  <MessageLinkContext value={messageLink}>
+                    <StarContext value={starContext}>
+                      <RequestContext value={openRequest}>
+                        <TurnList
+                          // Keyed on the session: what the user unfolded here must not
+                          // carry over to the next session's segments and turns.
+                          key={id}
+                          turns={session.turns}
+                          requests={session.requests}
+                          showThinking={showThinking}
+                          expandTools={expandTools}
+                          fold={fold}
+                          expandSegments={expandSegments}
+                          scrollToUuid={anchorUuid}
+                          scrollToTool={anchorTool}
+                          jumpNonce={jumpNonce}
+                          highlight={highlight}
+                          find={finder.find}
+                          onFindMarks={finder.onFindMarks}
+                          onOpenAgent={openAgent}
+                          footer={workingFooter}
+                          lastTurnInFlight={isWorking(liveInfo) || isWaiting(liveInfo)}
+                          pending={pendingTurns}
+                        />
+                      </RequestContext>
+                    </StarContext>
+                  </MessageLinkContext>
                   {session.turns.length === 0 && pending.length === 0 && (
                     <div className="p-8 text-center text-[var(--text-dim)]">
                       {isDraft
@@ -1926,17 +1951,19 @@ export function SessionViewPage() {
               the column after it. */}
           {agentId && (
             <SideColumn kind="agent" mobile={mobile} width={sideLayout.column} onResizeStart={startColumnResize}>
-              <SubagentDrawer
-                sessionId={id}
-                agentId={agentId}
-                showThinking={showThinking}
-                zoom={view.zoom}
-                scrollToTool={searchParams.get(AGENT_TOOL_PARAM)}
-                scrollToUuid={searchParams.get(AGENT_MSG_PARAM)}
-                jumpNonce={jumpNonce}
-                running={agentRunning}
-                onClose={closeAgent}
-              />
+              <MessageLinkContext value={agentMessageLink}>
+                <SubagentDrawer
+                  sessionId={id}
+                  agentId={agentId}
+                  showThinking={showThinking}
+                  zoom={view.zoom}
+                  scrollToTool={searchParams.get(AGENT_TOOL_PARAM)}
+                  scrollToUuid={searchParams.get(AGENT_MSG_PARAM)}
+                  jumpNonce={jumpNonce}
+                  running={agentRunning}
+                  onClose={closeAgent}
+                />
+              </MessageLinkContext>
             </SideColumn>
           )}
           {requestId && session && (
