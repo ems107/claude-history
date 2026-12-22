@@ -1,4 +1,5 @@
 import { PILL_CORNER_PX } from './FollowBottom.tsx';
+import { footerStripClass } from './TerminalFooter.tsx';
 
 /**
  * Why this session cannot be picked up from the app — drawn **in place of** the
@@ -21,10 +22,23 @@ import { PILL_CORNER_PX } from './FollowBottom.tsx';
  * other terminal brings the control back with no reload and nothing to press
  * here.
  */
-export function BlockedBar({ reason, columnWidth }: { reason: string; columnWidth?: string }) {
+export function BlockedBar({
+  reason,
+  columnWidth,
+  strip = false,
+}: {
+  reason: string;
+  columnWidth?: string;
+  /** As the foot of the page, on a phone, where the terminal it stands for is one too. */
+  strip?: boolean;
+}) {
   return (
     <div
-      className="flex items-start gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-200/90"
+      className={
+        strip
+          ? `${footerStripClass} text-xs leading-relaxed text-amber-200/90`
+          : 'flex items-start gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-200/90'
+      }
       style={
         // The follow pill floats in this corner where the column reaches the
         // window's edge; give it room, exactly as the composer and the start bar

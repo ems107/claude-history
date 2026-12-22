@@ -339,7 +339,8 @@ export function useIsTyping(): boolean {
  * where the alternative was undoing the tap the user had just made.
  *
  * A no-op above the phone breakpoint, where sheets are panels and Escape is
- * already the way out.
+ * already the way out. Unless `wideToo`: a phone on its side is above it, and
+ * what covers the page there still has Back to answer to.
  */
 /**
  * The layers currently holding a marker, innermost last.
@@ -438,26 +439,27 @@ if (typeof document !== 'undefined') {
  */
 let selfPops = 0;
 
+/**
+ * Take off the marker we are standing on if no layer owns it any more.
+ *
+ * One is left buried when a layer opens in the same gesture another closes in,
+ * which is what tapping a panel inside the session sheet does. It would be a
+ * press of Back that appears to do nothing; the entry underneath carries the
+ * same URL by construction, so nothing on screen changes. There can be several,
+ * one under another, and each pop asks again ([popTopSheet]).
+ */
+function spendOrphans() {
+  if (selfPops > 0) return;
+  const { chSheet } = (window.history.state ?? {}) as { chSheet?: string };
+  if (!chSheet || sheetStack.some((layer) => layer.key === chSheet)) return;
+  selfPops++;
+  window.history.back();
+}
+
 function popTopSheet() {
-  if (selfPops > 0) {
-    selfPops--;
-    return;
-  }
-  sheetStack.pop()?.dismiss();
-  // Layers are still open below, and the entry we have landed on is the marker
-  // of the innermost of them. Nothing to tidy.
-  if (sheetStack.length > 0) return;
-  // Nothing left to close, and we are standing on a marker no layer owns — one
-  // left buried when a layer opened in the same gesture another closed in,
-  // which is what tapping a panel inside the session sheet does. It would be a
-  // press that appears to do nothing, so it is spent now instead; the entry
-  // underneath carries the same URL by construction, so nothing on screen
-  // changes either way.
-  const now = window.history.state as { chSheet?: string } | null;
-  if (now?.chSheet) {
-    selfPops++;
-    window.history.back();
-  }
+  if (selfPops > 0) selfPops--;
+  else sheetStack.pop()?.dismiss();
+  spendOrphans();
 }
 
 /**
@@ -476,12 +478,17 @@ export function replaceUnderSheets(replace: () => void): void {
   }
   for (const layer of layers) layer.rearm();
   selfPops++;
-  window.addEventListener('popstate', replace, { once: true });
+  window.addEventListener('popstate', function landed() {
+    // Still on a marker: an orphan, being spent.
+    if ((window.history.state as { chSheet?: string } | null)?.chSheet) return;
+    window.removeEventListener('popstate', landed);
+    replace();
+  });
   window.history.go(-layers.length);
 }
 
-export function useBackDismiss(active: boolean, onDismiss: () => void): void {
-  const mobile = useIsMobile();
+export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo = false): void {
+  const hasBack = useIsMobile() || wideToo;
   const latest = useRef(onDismiss);
   latest.current = onDismiss;
   // **A LAYOUT effect, and that is not a detail.** Chrome on Android skips
@@ -494,17 +501,26 @@ export function useBackDismiss(active: boolean, onDismiss: () => void): void {
   // and the layout effects inside the same task as the tap; the push lands with
   // the gesture still counted and the entry stops being skippable.
   useLayoutEffect(() => {
-    if (!mobile || !active) return;
+    if (!hasBack || !active) return;
     const key = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
     const entry = {
       key,
       dismiss: () => latest.current(),
+      // On top of whatever the new page opened with: this one is drawn over it.
+      // Both ride the same gesture, so this one takes its turn a task later.
       rearm: () => {
         pushed = false;
+        onGesture = () => {
+          stopWaiting();
+          setTimeout(() => {
+            if (!closed) push();
+          }, 0);
+        };
         waitForGesture();
       },
     };
     let pushed = false;
+    let closed = false;
 
     const push = () => {
       if (pushed) return;
@@ -521,7 +537,7 @@ export function useBackDismiss(active: boolean, onDismiss: () => void): void {
     // there is pushed outside any gesture's dispatch, and Chrome skips it — so
     // it waits for a gesture it can ride instead, which in practice is the
     // first tap into the terminal. That is what somebody does with a terminal.
-    const onGesture = () => push();
+    let onGesture = () => push();
     const stopWaiting = () => {
       document.removeEventListener('click', onGesture, true);
       document.removeEventListener('keyup', onGesture, true);
@@ -534,6 +550,7 @@ export function useBackDismiss(active: boolean, onDismiss: () => void): void {
     else waitForGesture();
 
     return () => {
+      closed = true;
       stopWaiting();
       if (!pushed) return;
       const at = sheetStack.indexOf(entry);
@@ -548,15 +565,10 @@ export function useBackDismiss(active: boolean, onDismiss: () => void): void {
        * closes the sheet and opens the panel — and the new layer pushes its
        * marker AFTER this cleanup runs, on top of ours. Taking ours off then
        * would take theirs instead, and the panel would open and vanish. Read a
-       * task later, the state says whether that happened: if it is no longer
-       * our key, our marker is buried and is left alone.
+       * task later, the state says whether that happened: a marker with an owner
+       * is left alone, ours buried under it included.
        */
-      setTimeout(() => {
-        const now = window.history.state as { chSheet?: string } | null;
-        if (now?.chSheet !== key) return;
-        selfPops++;
-        window.history.back();
-      }, 0);
+      setTimeout(spendOrphans, 0);
     };
-  }, [mobile, active]);
+  }, [hasBack, active]);
 }

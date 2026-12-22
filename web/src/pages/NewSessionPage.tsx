@@ -10,6 +10,7 @@ import { SessionTerminal } from '../components/viewer/SessionTerminal.tsx';
 import { PendingTurn } from '../components/viewer/PendingTurn.tsx';
 import { ViewMenu } from '../components/viewer/ViewMenu.tsx';
 import { WorkingIndicator } from '../components/viewer/WorkingIndicator.tsx';
+import { handover } from '../lib/handover.ts';
 import { listUrl } from '../lib/listState.ts';
 import { replaceUnderSheets } from '../lib/mobile.ts';
 import { sortProjectsByName } from '../lib/projects.ts';
@@ -325,12 +326,13 @@ export function NewSessionPage() {
     // `replace`, so Back goes where the user came from rather than to a picker
     // for a session that has already started.
     //
-    // `focusTerminal` is the one thing the viewer cannot work out for itself:
-    // the terminal it draws is a fresh mount of the one being typed into here,
-    // and without this the keystroke after the first prompt would go nowhere.
-    replaceUnderSheets(
-      () => void navigate(`/session/${bornId}`, { replace: true, state: { focusTerminal: terminalStarted } }),
-    );
+    // The handover is the one thing the viewer cannot work out for itself: the
+    // terminal it draws is a fresh mount of the one being typed into here, and
+    // without this the keystroke after the first prompt would go nowhere.
+    replaceUnderSheets(() => {
+      if (terminalStarted) handover.sessionId = bornId;
+      void navigate(`/session/${bornId}`, { replace: true });
+    });
   }, [bornId, navigate, terminalStarted]);
 
   /**
@@ -700,7 +702,7 @@ export function NewSessionPage() {
                 so the handover moves nothing. No `columnWidth`: there is no
                 follow pill here for `Send` to step aside from. */}
             {draft && (
-              <div className="sticky bottom-0 mt-auto pt-6">
+              <div className="sticky bottom-0 mt-auto pt-6 has-data-terminal-full:static">
                 {terminalMode ? (
                   <SessionTerminal
                     sessionId={draft.sessionId}

@@ -1,7 +1,7 @@
 import type { ShellInfo } from '@claude-history/shared';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ShellsState } from '../../api/useShells.ts';
-import { useBackDismiss, useIsMobile } from '../../lib/mobile.ts';
+import { useIsMobile } from '../../lib/mobile.ts';
 import { TERMINAL_FONT_MAX, TERMINAL_FONT_MIN } from '../../lib/terminalPrefs.ts';
 import { actionClass } from '../controlClass.ts';
 import { PasteBox, SHIFT_ENTER_WIN32, TerminalKeys, useTerminalScreen } from './terminalScreen.tsx';
@@ -138,13 +138,13 @@ function ShellView({
   onStale: () => void;
 }) {
   const mobile = useIsMobile();
-  const [full, setFull] = useState(false);
+  const [asked, setFull] = useState(false);
+  /** Filling the page. The panel is all of it on a phone already. */
+  const full = asked && !mobile;
   const [pasting, setPasting] = useState(false);
   // Its own, and not the panel's: the socket clears it whenever it opens, which
   // would wipe out why the last `Run` was refused.
   const [lineError, setLineError] = useState<string | null>(null);
-  const leaveFull = useCallback(() => setFull(false), []);
-  useBackDismiss(full, leaveFull);
   const { hostRef, termRef, mods, armMod, fontSize, zoomBy, send } = useTerminalScreen({
     active: true,
     path: `/api/shells/${shell.id}/ws`,
@@ -174,7 +174,7 @@ function ShellView({
       data-terminal
       className={
         full
-          ? 'fixed inset-0 z-50 flex flex-col bg-[var(--bg)] p-2'
+          ? 'absolute inset-0 z-20 flex flex-col bg-[var(--bg)]'
           : 'flex min-h-40 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg)]'
       }
     >
@@ -204,8 +204,7 @@ function ShellView({
         >
           A+
         </button>
-        {/* The panel already fills a phone. */}
-        {(!mobile || full) && (
+        {!mobile && (
           <button
             type="button"
             className={barButton}
@@ -214,7 +213,7 @@ function ShellView({
               termRef.current?.focus();
             }}
           >
-            {full ? '⤡ exit full screen' : '⤢ full screen'}
+            {full ? '⤡ restore' : '⤢ maximise'}
           </button>
         )}
       </div>
