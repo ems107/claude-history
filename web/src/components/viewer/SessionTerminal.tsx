@@ -11,7 +11,6 @@ import {
   readHeight,
 } from '../../lib/terminalPrefs.ts';
 import { BlockedBar } from './BlockedBar.tsx';
-import { CloseIcon } from '../icons.tsx';
 import { PILL_CORNER_PX } from './FollowBottom.tsx';
 import { StartTerminalBar, TerminalBar } from './TerminalBar.tsx';
 import { StartTerminalFooter, TerminalFooter } from './TerminalFooter.tsx';
@@ -103,7 +102,7 @@ export function SessionTerminal({
   /**
    * Collapsed to its title bar. The CLI keeps running and the socket stays
    * attached — this is a panel getting out of the way of the conversation, not a
-   * session being closed, which is the distinction the × button owns.
+   * session being closed, which is what *Close* does.
    *
    * **NOT remembered, anywhere, on purpose.** Opening a conversation is READING
    * it, so the terminal starts out of the way and the focus decides the rest:
@@ -250,7 +249,7 @@ export function SessionTerminal({
   }, [minimised, open, fullNow]);
 
   /**
-   * Open it, which is the only thing the title bar does now.
+   * Open it: the bar, wherever it is pressed, and its *Open*.
    *
    * The focus goes with it, always: the bar is not a switch, it is the way in —
    * and the way out is the focus leaving ([collapseOnFocusOut]), so a panel
@@ -400,8 +399,8 @@ export function SessionTerminal({
    */
   useEffect(() => {
     // Never on a phone, for the reason on `collapseOnFocusOut`. There the panel
-    // is full screen with its own ✕ and Android's Back — two ways out that mean
-    // it, rather than one the keyboard triggers by accident.
+    // fills the page, with the ▾ of its foot and Android's Back — two ways out that
+    // mean it, rather than one the keyboard triggers by accident.
     if (mobile) return;
     if (full || minimised || confirmClose || pinned) return;
     const armRelease = (e: MouseEvent) => {
@@ -640,8 +639,9 @@ export function SessionTerminal({
    * CLI's, all of them: Escape closes its menus and cancels its turn, and a page
    * that took that one key would be a page reaching into a program somebody is
    * typing into for the sake of a shortcut its own button already offers. There
-   * was a `keydown` listener here doing exactly that, and it only ever worked
-   * while the cursor was NOT in the terminal — the state that no longer exists.
+   * was a `keydown` listener here doing exactly that. With the focus elsewhere,
+   * in a panel beside it, the page's own Escape does not leave the session either
+   * ([SessionViewPage]).
    */
   const enterFull = useCallback(() => {
     setBackToBar(minimised);
@@ -653,12 +653,8 @@ export function SessionTerminal({
   }, [minimised]);
   const leaveFull = useCallback(() => {
     setFull(false);
-    // **On a phone there are only two states: filling the window, or a title
-    // bar.** An inline panel there is eight rows under a header and a chip
-    // strip, which is not a terminal you can work in — so the way out of full
-    // screen is the way back to the bar, and the way out of the terminal is the
-    // × on that bar. The desktop keeps its third state and its own rule: full
-    // screen puts back whatever opening it interrupted.
+    // A phone has only two states, so this puts the terminal away ([fullNow]). The
+    // desktop keeps its third, and goes back to whatever was interrupted.
     if (!mobile && !backToBar) return;
     setBackToBar(false);
     setMinimised(true);
