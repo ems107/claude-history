@@ -659,14 +659,10 @@ export function SessionTerminal({
     // screen is the way back to the bar, and the way out of the terminal is the
     // × on that bar. The desktop keeps its third state and its own rule: full
     // screen puts back whatever opening it interrupted.
-    if (!mobile && !backToBar) {
-      // Still open, and still what was being typed into.
-      focusOnOpen.current = true;
-      return;
-    }
+    if (!mobile && !backToBar) return;
     setBackToBar(false);
     setMinimised(true);
-  }, [mobile, backToBar, focusOnOpen]);
+  }, [mobile, backToBar]);
   // What Android's Back calls. See the registration far above.
   leaveFullRef.current = leaveFull;
   useGiveWay(yieldTo, () => {
@@ -718,8 +714,22 @@ export function SessionTerminal({
           onZoom={zoomBy}
           onPin={() => setPinned((v) => !v)}
           onOpen={expand}
-          onHide={() => setMinimised(true)}
-          onFull={fullNow ? leaveFull : enterFull}
+          onHide={() => {
+            setMinimised(true);
+            // Or the bar would keep it, and the page's shortcuts with it: Space
+            // would open the terminal again instead of scrolling.
+            if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+          }}
+          onFull={() => {
+            if (!fullNow) {
+              enterFull();
+              return;
+            }
+            leaveFull();
+            // Still open, and still what was being typed into. Here and not in
+            // `leaveFull`, which the page calls too, to go somewhere else.
+            focusOnOpen.current = !backToBar;
+          }}
           onClose={askToClose}
           onRestart={restart}
           restarting={start.isPending}

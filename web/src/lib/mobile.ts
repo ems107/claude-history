@@ -103,39 +103,65 @@ function inEditable(): boolean {
 
 /** More than the browser's own bar, which comes and goes, and less than any keyboard. */
 const KEYBOARD_PX = 120;
-/** The window as it was last seen, and how tall it is at each width with no keyboard. */
-const seen = { width: 0, height: 0, open: new Map<number, number>() };
 /**
- * Is the window shorter than it is without a keyboard?
+ * The window as it was last seen, and what is known of the keyboard from it.
  *
- * What that is changes: Android can split the screen. So it is learnt again
- * whenever the keyboard cannot be up, with nothing to type into, and whenever it
- * has just gone, which is the window growing by a keyboard. Null while it is not
- * known: a phone turned with its keyboard up.
+ * `open` is how tall the window is at each width with no keyboard. That changes,
+ * Android can split the screen, so it is learnt again whenever the keyboard cannot
+ * be up, with nothing to type into, and whenever it has just gone, which is the
+ * window growing by a keyboard. A phone turned with its keyboard up leaves it
+ * unknown, and `up` null with it.
+ *
+ * `putAway` is stricter than not being up: it was SEEN going. A keyboard that
+ * floats, or that covers the window without shrinking it, never is, and neither is
+ * a Bluetooth one.
  */
-function keyboardTookRoom(): boolean | null {
+const seen = {
+  width: 0,
+  height: 0,
+  open: new Map<number, number>(),
+  up: false as boolean | null,
+  putAway: false,
+};
+function readKeyboard(): typeof seen {
   const { innerWidth: width, innerHeight: height } = window;
-  if (width !== seen.width || height !== seen.height) {
-    const gone = width === seen.width && height - seen.height > KEYBOARD_PX;
-    if (gone || !inEditable() || height > (seen.open.get(width) ?? Infinity)) seen.open.set(width, height);
-    seen.width = width;
-    seen.height = height;
-  }
+  if (width === seen.width && height === seen.height) return seen;
+  const gone = width === seen.width && height - seen.height > KEYBOARD_PX;
+  const turned = width !== seen.width && seen.up === false;
+  if (gone || turned || !inEditable() || height > (seen.open.get(width) ?? Infinity)) seen.open.set(width, height);
   const open = seen.open.get(width);
-  return open === undefined ? null : open - height > KEYBOARD_PX;
+  seen.width = width;
+  seen.height = height;
+  seen.up = open === undefined ? null : open - height > KEYBOARD_PX;
+  if (gone) seen.putAway = true;
+  else if (seen.up) seen.putAway = false;
+  return seen;
 }
 
+/** Longer than Android takes to answer a tap that has ended. */
+const TAP_ANSWERED_MS = 400;
 /**
- * On the way down of a button beside a terminal: leave a phone's keyboard as it is.
+ * On the way down of a button beside a terminal: leave the keyboard as it is, and
+ * the focus in the terminal.
  *
- * Up, it stays up, which takes the focus not leaving the terminal. Put away, it
- * stays away, and that takes the opposite: Android leaves the focus in the
- * terminal, and brings the keyboard back for a tap anywhere while it is there.
+ * Put away, the keyboard leaves the focus where it was, and Android brings it back
+ * for a tap anywhere on the page while it is there. So for as long as the tap lasts
+ * the field asks for none.
  */
 export function keepKeyboard(e: { preventDefault: () => void }): void {
   e.preventDefault();
-  if (!window.matchMedia('(pointer: coarse)').matches || keyboardTookRoom() !== false) return;
-  if (inEditable()) (document.activeElement as HTMLElement).blur();
+  if (!readKeyboard().putAway || !inEditable()) return;
+  const field = document.activeElement as HTMLElement;
+  field.inputMode = 'none';
+  const release = () => {
+    window.removeEventListener('pointerup', release, true);
+    window.removeEventListener('pointercancel', release, true);
+    setTimeout(() => {
+      field.inputMode = '';
+    }, TAP_ANSWERED_MS);
+  };
+  window.addEventListener('pointerup', release, true);
+  window.addEventListener('pointercancel', release, true);
 }
 
 /**
@@ -150,9 +176,9 @@ export function useTerminalKeyboard(which?: string): boolean {
   const short = useIsShort();
   const touch = useMedia('(pointer: coarse)');
   const focused = useTerminalFocused(which);
-  const [up, setUp] = useState(() => keyboardTookRoom() === true);
+  const [up, setUp] = useState(() => readKeyboard().up === true);
   useEffect(() => {
-    const update = () => setUp(keyboardTookRoom() === true);
+    const update = () => setUp(readKeyboard().up === true);
     update();
     window.addEventListener('resize', update);
     return () => window.removeEventListener('resize', update);

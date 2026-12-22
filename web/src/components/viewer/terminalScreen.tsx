@@ -59,7 +59,6 @@ function themeFrom(el: HTMLElement): Record<string, string> {
  * the socket as a keystroke, sticky Ctrl and all, and nothing here needs to know
  * a socket exists.
  *
- * And it needs no focus in the terminal, so a key works with the keyboard away.
  */
 interface Key {
   label: ReactNode;

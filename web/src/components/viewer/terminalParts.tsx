@@ -72,8 +72,12 @@ export function TextSize({
   const step = (dir: 1 | -1, label: string, size: string, disabled: boolean) => (
     <button
       type="button"
-      onPointerDown={onPress}
-      onMouseDown={keepKeyboard}
+      onPointerDown={(e) => {
+        onPress?.();
+        keepKeyboard(e);
+      }}
+      // What `preventDefault` does not cover for a mouse: the focus.
+      onMouseDown={(e) => e.preventDefault()}
       onClick={() => onStep(dir)}
       disabled={disabled}
       aria-label={label}
