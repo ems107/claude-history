@@ -112,9 +112,10 @@ const KEYBOARD_PX = 120;
  * window growing by a keyboard. A phone turned with its keyboard up leaves it
  * unknown, and `up` null with it.
  *
- * `putAway` is stricter than not being up: it was SEEN going. A keyboard that
- * floats, or that covers the window without shrinking it, never is, and neither is
- * a Bluetooth one.
+ * `putAway` is stricter than not being up: it was SEEN going, and nothing has been
+ * typed on it since. A keyboard that covers the window without shrinking it never
+ * is, and neither is a Bluetooth one. One made to float looks as if it had gone,
+ * until it types.
  */
 const seen = {
   width: 0,
@@ -138,30 +139,42 @@ function readKeyboard(): typeof seen {
   return seen;
 }
 
+if (typeof document !== 'undefined') {
+  // Only an on-screen keyboard gets this far: xterm cancels the keys of a real one.
+  document.addEventListener('beforeinput', () => (seen.putAway = false), true);
+}
+
 /** Longer than Android takes to answer a tap that has ended. */
 const TAP_ANSWERED_MS = 400;
+/** The field that asks for no keyboard, for as long as any of these fingers is down and a while after. */
+const quiet = { field: null as HTMLElement | null, fingers: new Set<number>(), timer: 0 };
+function onFingerUp(e: PointerEvent): void {
+  quiet.fingers.delete(e.pointerId);
+  if (quiet.fingers.size > 0) return;
+  window.removeEventListener('pointerup', onFingerUp, true);
+  window.removeEventListener('pointercancel', onFingerUp, true);
+  quiet.timer = window.setTimeout(() => {
+    if (quiet.field) quiet.field.inputMode = '';
+    quiet.field = null;
+  }, TAP_ANSWERED_MS);
+}
 /**
  * On the way down of a button beside a terminal: leave the keyboard as it is, and
  * the focus in the terminal.
  *
  * Put away, the keyboard leaves the focus where it was, and Android brings it back
  * for a tap anywhere on the page while it is there. So for as long as the tap lasts
- * the field asks for none.
+ * the field asks for none. One tap can start before the last one is answered.
  */
-export function keepKeyboard(e: { preventDefault: () => void }): void {
+export function keepKeyboard(e: { pointerId: number; preventDefault: () => void }): void {
   e.preventDefault();
   if (!readKeyboard().putAway || !inEditable()) return;
-  const field = document.activeElement as HTMLElement;
-  field.inputMode = 'none';
-  const release = () => {
-    window.removeEventListener('pointerup', release, true);
-    window.removeEventListener('pointercancel', release, true);
-    setTimeout(() => {
-      field.inputMode = '';
-    }, TAP_ANSWERED_MS);
-  };
-  window.addEventListener('pointerup', release, true);
-  window.addEventListener('pointercancel', release, true);
+  window.clearTimeout(quiet.timer);
+  quiet.field = document.activeElement as HTMLElement;
+  quiet.field.inputMode = 'none';
+  quiet.fingers.add(e.pointerId);
+  window.addEventListener('pointerup', onFingerUp, true);
+  window.addEventListener('pointercancel', onFingerUp, true);
 }
 
 /**
