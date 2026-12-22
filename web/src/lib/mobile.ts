@@ -41,23 +41,15 @@ export const MOBILE_QUERY = '(width < 48rem)';
 const SHORT_QUERY = '(height < 500px)';
 
 /**
- * Should a page's header make room for the terminal under it?
+ * Is a terminal being typed into?
  *
- * Where the window is short and wider than tall: a phone on its side, or a small
- * one with its keyboard up. A big one with its keyboard up is short too, but
- * still upright, and has the rows.
- *
- * And only while the terminal has the focus. The keyboard comes up for a field in
- * the header as well, the session's name for one. Asked of the terminal and not
- * of the header, whose fields go away while they are focused, which no event
- * tells.
+ * Asked of the terminal and not of the fields around it, which go away while they
+ * are focused, and no event tells that.
  */
-export function useTerminalNeedsRoom(): boolean {
-  const short = useIsShort();
-  const landscape = useMedia('(orientation: landscape)');
+function useTerminalFocused(): boolean {
   const [focused, setFocused] = useState(false);
   useEffect(() => {
-    // Never with the button down: the header moves everything under it, and the
+    // Never with the button down: what answers this moves everything under it, and the
     // press would end on another line of the terminal, or on another button.
     let pressed = false;
     const update = () => {
@@ -85,7 +77,33 @@ export function useTerminalNeedsRoom(): boolean {
       document.removeEventListener('focusout', onOut);
     };
   }, []);
+  return focused;
+}
+
+/**
+ * Should a page's header make room for the terminal under it?
+ *
+ * Where the window is short and wider than tall: a phone on its side, or a small
+ * one with its keyboard up. A big one with its keyboard up is short too, but
+ * still upright, and has the rows. And only while the terminal has the focus: the
+ * keyboard comes up for a field in the header as well, the session's name for one.
+ */
+export function useTerminalNeedsRoom(): boolean {
+  const short = useIsShort();
+  const landscape = useMedia('(orientation: landscape)');
+  const focused = useTerminalFocused();
   return short && landscape && focused;
+}
+
+/**
+ * Is a phone's keyboard up for the terminal? As near as it can be told: the
+ * window is short and the terminal has the focus. Nothing measures the keyboard
+ * itself ([useIsTyping]).
+ */
+export function useTerminalKeyboard(): boolean {
+  const short = useIsShort();
+  const focused = useTerminalFocused();
+  return short && focused;
 }
 
 /**

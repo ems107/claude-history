@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { LiveInfo, SessionDetailResponse } from '@claude-history/shared';
 import { api } from '../../api/client.ts';
 import { busyFromLive, cacheClockOf, CloseSessionDialog, closingNeedsAsking } from './CloseSessionDialog.tsx';
-import { useBackDismiss, useIsMobile, useMedia } from '../../lib/mobile.ts';
+import { useBackDismiss, useIsMobile, useMedia, useTerminalKeyboard } from '../../lib/mobile.ts';
 import { selectionText } from '../../lib/selection.ts';
 import {
   clamp,
@@ -14,6 +14,7 @@ import {
   TERMINAL_FONT_MIN,
 } from '../../lib/terminalPrefs.ts';
 import { BlockedBar } from './BlockedBar.tsx';
+import { CloseIcon } from '../icons.tsx';
 import { PILL_CORNER_PX } from './FollowBottom.tsx';
 import { StartTerminalFooter, TerminalFooter } from './TerminalFooter.tsx';
 import { PasteBox, SHIFT_ENTER_KITTY, TerminalKeys, useGiveWay, useTerminalScreen } from './terminalScreen.tsx';
@@ -178,6 +179,7 @@ export function SessionTerminal({
   // below, and this has to be registered with the other layers.
   const leaveFullRef = useRef<() => void>(() => undefined);
   const touch = useMedia('(pointer: coarse)');
+  const keyboardUp = useTerminalKeyboard();
   useBackDismiss(fullNow, () => leaveFullRef.current(), touch);
 
   /**
@@ -236,6 +238,7 @@ export function SessionTerminal({
     mobile,
     autoFocus: autoFocus ?? false,
     shiftEnter: SHIFT_ENTER_KITTY,
+    keyboardEnterBreaks: true,
     onError: setError,
     onStale: () => void queryClient.invalidateQueries({ queryKey: ['terminal', sessionId] }),
   });
@@ -853,22 +856,15 @@ export function SessionTerminal({
           >
             {fullNow ? '⤡ restore' : '⤢ maximise'}
           </button>
-          {/* Not offered while the panel is filling the window. Ending the CLI
-              is not a way out of a view, and the only × on a screen with nothing
-              else on it is the one that gets pressed to get out of it — beside a
-              button that used to say *close* about something else entirely. Come
-              back first; it is one click either way, and only one of them is
-              irreversible. */}
-          {!fullNow && (
-            <button
-              type="button"
-              onClick={askToClose}
-              title={running ? 'Stop Claude and close this terminal' : 'Close this terminal'}
-              className="rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
-            >
-              ×
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={askToClose}
+            title={running ? 'Stop Claude and close this terminal' : 'Close this terminal'}
+            className="ml-1 flex items-center gap-1 rounded border border-[var(--border)] px-1.5 py-0.5 hover:border-red-400/60 hover:text-red-300"
+          >
+            <CloseIcon className="size-3" />
+            close
+          </button>
         </div>
       </div>
       )}
@@ -903,7 +899,9 @@ export function SessionTerminal({
           }}
         />
       )}
-      {mobile && (
+      {/* Not between the terminal and the keyboard, where every row counts. Back
+          puts the keyboard away, and this is there again. */}
+      {mobile && !(fullNow && keyboardUp) && (
         <TerminalFooter
           full={fullNow}
           running={running}

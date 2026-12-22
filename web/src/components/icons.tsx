@@ -155,21 +155,29 @@ export function ChevronDownIcon({ className = 'h-3.5 w-3.5' }: { className?: str
   );
 }
 
-/** The power mark: ends the program, where an ✕ only takes something off the screen. */
-export function PowerIcon({ className = 'h-3.5 w-3.5' }: { className?: string } = {}) {
-  return (
-    <svg {...base} className={className}>
-      <path d="M8 2v5.5" />
-      <path d="M4.7 4.2a5 5 0 1 0 6.6 0" />
-    </svg>
-  );
-}
-
 export function RestartIcon({ className = 'h-3.5 w-3.5' }: { className?: string } = {}) {
   return (
     <svg {...base} className={className}>
       <path d="M13 8a5 5 0 1 1-1.6-3.7" />
       <path d="M13 2.5v3h-3" />
+    </svg>
+  );
+}
+
+export function CloseIcon({ className = 'h-3.5 w-3.5' }: { className?: string } = {}) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M4 4l8 8" />
+      <path d="M12 4l-8 8" />
+    </svg>
+  );
+}
+
+export function EnterIcon({ className = 'h-3.5 w-3.5' }: { className?: string } = {}) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M13 3.5v4a2 2 0 0 1-2 2H3" />
+      <path d="M6 6.5l-3 3 3 3" />
     </svg>
   );
 }

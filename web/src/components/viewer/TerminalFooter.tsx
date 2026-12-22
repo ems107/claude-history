@@ -1,7 +1,7 @@
 import type { LiveInfo } from '@claude-history/shared';
 import type { ReactNode } from 'react';
-import { squareClass } from '../controlClass.ts';
-import { ChevronDownIcon, ChevronUpIcon, PowerIcon, RestartIcon } from '../icons.tsx';
+import { actionClass, segmentedClass, squareClass } from '../controlClass.ts';
+import { ChevronDownIcon, ChevronUpIcon, CloseIcon, RestartIcon } from '../icons.tsx';
 import { formatDateTimeShort } from '../../lib/format.ts';
 import { TERMINAL_FONT_MAX, TERMINAL_FONT_MIN } from '../../lib/terminalPrefs.ts';
 import { isWaiting, isWorking } from './WorkingIndicator.tsx';
@@ -32,7 +32,10 @@ const Dot = ({ className }: { className: string }) => (
   <span aria-hidden className={`size-2.5 shrink-0 rounded-full ${className}`} />
 );
 
-/** Nothing is running here yet: the whole strip is the button. */
+/**
+ * No terminal here yet. What it says is not a button: starting Claude is asked
+ * for, and by which of the two.
+ */
 export function StartTerminalFooter({
   cwd,
   starting,
@@ -47,29 +50,31 @@ export function StartTerminalFooter({
 }) {
   return (
     <div className={footerStripClass}>
-      <button
-        type="button"
-        onClick={onStart}
-        disabled={starting}
-        className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center text-left disabled:opacity-50"
-      >
-        <TwoLines
-          dot={<span className="shrink-0 text-[var(--accent)]">❯</span>}
-          title={starting ? 'Starting Claude…' : 'Continue with Claude'}
-          detail={cwd ? `Opens a terminal in ${folderOf(cwd)}` : 'Opens a terminal here'}
-        />
-      </button>
+      <TwoLines
+        dot={<Dot className="border border-[var(--text-dim)]" />}
+        title={starting ? 'Starting Claude…' : 'Terminal closed'}
+        detail={cwd && folderOf(cwd)}
+      />
       {onStartElevated && (
         <button
           type="button"
           onClick={onStartElevated}
           disabled={starting}
-          aria-label="Start as administrator"
-          className={`${squareClass()} disabled:opacity-40`}
+          aria-label="Open as administrator"
+          className={`${actionClass} shrink-0 gap-1.5 border-amber-500/50 text-amber-300`}
         >
-          🛡
+          🛡 Admin
         </button>
       )}
+      <button
+        type="button"
+        onClick={onStart}
+        disabled={starting}
+        className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded bg-[var(--accent)] px-4 text-sm font-medium text-[var(--accent-ink)] active:brightness-90 disabled:opacity-40"
+      >
+        <span aria-hidden>❯</span>
+        Open
+      </button>
     </div>
   );
 }
@@ -79,10 +84,8 @@ export function StartTerminalFooter({
  *
  * Put away it says what Claude is doing and opens it; open, it stays exactly
  * where it was and offers what an open terminal needs. **What opens it and what
- * hides it are the same spot**, the one the thumb is already on.
- *
- * Closing is only here while it is put away: it ends the CLI, and beside the
- * button that merely hides the terminal it would be the one pressed by mistake.
+ * hides it are the same spot**, the one the thumb is already on, and closing is
+ * never beside it.
  */
 export function TerminalFooter({
   full,
@@ -117,12 +120,12 @@ export function TerminalFooter({
   restarting: boolean;
 }) {
   const [dot, title] = !running
-    ? [<Dot className={exitCode === 0 ? 'bg-zinc-500' : 'bg-red-400'} />, `Claude ended (code ${String(exitCode ?? 'killed')})`]
+    ? [<Dot className={exitCode === 0 ? 'bg-zinc-500' : 'bg-red-400'} />, `Ended (code ${String(exitCode ?? 'killed')})`]
     : isWaiting(live)
-      ? [<Dot className="animate-pulse bg-amber-400" />, 'Claude is waiting for you']
+      ? [<Dot className="animate-pulse bg-amber-400" />, 'Waiting for you']
       : isWorking(live)
-        ? [<Dot className="animate-pulse bg-[var(--accent)]" />, 'Claude is working']
-        : [<Dot className="bg-green-400" />, live ? 'Claude is ready' : 'Claude is open'];
+        ? [<Dot className="animate-pulse bg-[var(--accent)]" />, 'Working']
+        : [<Dot className="bg-green-400" />, live ? 'Ready' : 'Open'];
   const lines = (
     <TwoLines
       dot={dot}
@@ -146,30 +149,45 @@ export function TerminalFooter({
     </button>
   );
 
+  const close = (
+    <button
+      type="button"
+      onClick={onClose}
+      aria-label={running ? 'End Claude and close the terminal' : 'Close the terminal'}
+      className={`${actionClass} shrink-0 gap-1.5`}
+    >
+      <CloseIcon className="size-4" />
+      Close
+    </button>
+  );
+
   return (
     <div className={footerStripClass}>
       {full ? (
         <>
           {lines}
           {restart}
-          <button
-            type="button"
-            onClick={() => onZoom(-1)}
-            disabled={fontSize <= TERMINAL_FONT_MIN}
-            aria-label="Smaller text"
-            className={`${squareClass()} text-sm disabled:opacity-40`}
-          >
-            A−
-          </button>
-          <button
-            type="button"
-            onClick={() => onZoom(1)}
-            disabled={fontSize >= TERMINAL_FONT_MAX}
-            aria-label="Bigger text"
-            className={`${squareClass()} text-sm disabled:opacity-40`}
-          >
-            A+
-          </button>
+          {close}
+          <span className={`${segmentedClass} shrink-0 text-sm text-[var(--text-dim)]`}>
+            <button
+              type="button"
+              onClick={() => onZoom(-1)}
+              disabled={fontSize <= TERMINAL_FONT_MIN}
+              aria-label="Smaller text"
+              className="h-full w-9 cursor-pointer active:bg-[var(--bg-hover)] disabled:opacity-40"
+            >
+              A−
+            </button>
+            <button
+              type="button"
+              onClick={() => onZoom(1)}
+              disabled={fontSize >= TERMINAL_FONT_MAX}
+              aria-label="Bigger text"
+              className="h-full w-9 cursor-pointer active:bg-[var(--bg-hover)] disabled:opacity-40"
+            >
+              A+
+            </button>
+          </span>
           <button type="button" onClick={onHide} aria-label="Hide the terminal" className={squareClass(true)}>
             <ChevronDownIcon className="size-5" />
           </button>
@@ -180,9 +198,7 @@ export function TerminalFooter({
             {lines}
           </button>
           {restart}
-          <button type="button" onClick={onClose} aria-label={running ? 'End Claude and close the terminal' : 'Close the terminal'} className={squareClass()}>
-            {running ? <PowerIcon className="size-5" /> : '✕'}
-          </button>
+          {close}
           <button type="button" onClick={onOpen} aria-label="Open the terminal" className={squareClass(true)}>
             <ChevronUpIcon className="size-5" />
           </button>
