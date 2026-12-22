@@ -41,6 +41,7 @@ export type PanelKey =
   | 'scratchpad'
   | 'agents'
   | 'mcp'
+  | 'loaded'
   | 'requests'
   | 'lineage';
 
@@ -103,6 +104,7 @@ export function useInspector({
   scratchpadCount,
   agentCount,
   mcp,
+  hasLoadedContext,
   hasRequests,
   hasLineage,
   agents,
@@ -167,6 +169,11 @@ export function useInspector({
    * an absent panel says "nothing is known" where a `0` would have lied.
    */
   mcp: McpPicture | null;
+  /**
+   * Whether the transcript says what Claude was given to work with. No count:
+   * four CLAUDE.md files and thirty-five skills are not a number of anything.
+   */
+  hasLoadedContext: boolean;
   /**
    * Whether the transcript records its API requests — every session written
    * by CLI 2.1.303 or later, and none before. No count: the rail would have to
@@ -426,8 +433,19 @@ export function useInspector({
                 : 'The MCP servers this session had, what they offered, and what became of them',
           }
         : null,
-      // After MCP because both are about what Claude was GIVEN — the servers
-      // plugged in, and then everything each request put in front of it.
+      // These three are about what Claude was GIVEN, from the outside in: the
+      // servers plugged in, what it was told and offered, and then everything
+      // each request put in front of it.
+      hasLoadedContext
+        ? {
+            key: 'loaded',
+            short: 'Loaded',
+            title: 'Loaded context',
+            count: null,
+            alert: 0,
+            hint: 'What this session was given to work with: its CLAUDE.md files, the skills and where each came from, the agents, and the MCP servers’ instructions',
+          }
+        : null,
       hasRequests
         ? {
             key: 'requests',
@@ -468,6 +486,7 @@ export function useInspector({
     scratchpadCount,
     agentCount,
     mcp,
+    hasLoadedContext,
     hasRequests,
     hasLineage,
   ]);
