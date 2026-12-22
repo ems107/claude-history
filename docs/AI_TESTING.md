@@ -1381,6 +1381,22 @@ Last, the reason all this exists: `pnpm package`, install over the current relea
 
 **7. Update, end to end.** Needs two published releases: install the older, wait ≤10 min (or "Check now") for the badge, apply, then check `update.log` and the `versions\` pruning. Afterwards **the daily log must tell the whole story on its own** — filtered by `updates,update-helper` you should read the click, every download attempt, the checksum, the tar exit code, the helper registration, the junction swap, the health check and the result, in order, with no gap where the server exited.
 
+**It can also be run whole with no release and without touching the installed one**, which is how reopening the sessions is checked. Everything is a copy in a temp folder:
+
+- `pnpm package`, then `versions\vdev` into `<temp>\root\versions` and again as `v0.0.2`, with `var APP_VERSION` in that second `server.cjs` changed to `"0.0.2"`. **Delete `install.ps1` from both**: the helper runs the one it finds, and it would point the Start Menu shortcut at the temp folder.
+- Zip `versions/v0.0.2` with `tar.exe -a`, and write its `checksums.txt`.
+- A script loaded with `--require` that sets `CLAUDE_HISTORY_CACHE` and replaces `fetch`: the releases list and the zip come from disk, anything else throws. Usage reads count per account, so they must not get out.
+- A `current` junction, an `install.json` naming a task of its own, and that task running `run-hidden.vbs` with `--port 7438 --exit-with-parent`.
+
+With two throwaway `haiku` sessions open in terminals, a PowerShell on one of them and a terminal on `/new` with nothing typed:
+
+- a plain apply is **409**; with `reopenSessions` it goes ahead, and a zip whose size does not match fails with everything still open;
+- a session opened during the download comes back with the rest. New pids, the conversation on screen, no PowerShell and no unborn session;
+- `update.log` must say the old server *is gone* after a couple of seconds, never *still alive after 30s*;
+- a hand-written `reopen-sessions.json` before a start: one 20 minutes old and one that does not parse open nothing, one naming an unknown id raises the amber notice, and the file is gone every time. With `"elevated": true`, on the dev instance, the terminal comes back elevated with no prompt.
+
+Unregister the task afterwards.
+
 The parts that need no release:
 
 - the resumable download against a local HTTP server that drops the first attempt mid-body — it must resume with `Range` and end byte-identical;

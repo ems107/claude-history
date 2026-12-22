@@ -198,21 +198,21 @@ export function UpdateButton({ trigger = 'icon' }: { trigger?: 'icon' | 'action'
 
   /**
    * The apply itself. Split from the question above so the active-sessions
-   * dialog can run it again once they are closed, without asking a remote
-   * browser the same thing twice.
+   * dialog can run it again — once they are closed, or to have them reopened
+   * afterwards — without asking a remote browser the same thing twice.
    */
-  const applyNow = (version: string) => {
+  const applyNow = (version: string, reopenSessions = false) => {
     setApplyError(null);
     startedAtRef.current = Date.now();
     handoverAtRef.current = 0;
     oldVersionSinceRef.current = 0;
     setApplyingTo(version);
-    void api.updateApply(version).catch((e: unknown) => {
+    void api.updateApply({ version, reopenSessions }).catch((e: unknown) => {
       setApplyingTo(null);
       // An update replaces this server, so it is refused while the app is
-      // running Claude — the dialog names the sessions and installs once they
-      // are closed.
-      if (guard.refused(e, () => applyNow(version))) return;
+      // running Claude — the dialog names what is open and asks what to do
+      // with it.
+      if (guard.refused(e, () => applyNow(version), () => applyNow(version, true))) return;
       setApplyError(String(e instanceof Error ? e.message : e));
     });
   };

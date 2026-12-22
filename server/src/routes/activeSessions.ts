@@ -2,7 +2,7 @@ import type { ActiveSessionsResponse } from '@claude-history/shared';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.ts';
 import { createLogger } from '../core/logger.ts';
-import { activeAppSessions, closeActiveAppSessions } from '../util/appSessions.ts';
+import { activeAppSessions, activeShells, closeActiveAppSessions } from '../util/appSessions.ts';
 
 const log = createLogger('server');
 
@@ -18,7 +18,7 @@ const log = createLogger('server');
 export function registerActiveSessionRoutes(app: FastifyInstance, ctx: AppContext): void {
   const snapshot = (): ActiveSessionsResponse => ({
     sessions: activeAppSessions(ctx),
-    shells: ctx.shells.running(),
+    shells: activeShells(ctx),
     max: ctx.index.getSettings().maxActiveSessions,
   });
 

@@ -13,6 +13,7 @@ import { RemoteDisabledPage } from './pages/RemoteDisabledPage.tsx';
 import { MobileTabBar } from './components/MobileTabBar.tsx';
 import { NotificationsButton } from './components/NotificationsButton.tsx';
 import { NotificationToasts } from './components/NotificationToasts.tsx';
+import { NotReopenedNotice } from './components/NotReopenedNotice.tsx';
 import { UpdateButton } from './components/UpdateButton.tsx';
 import { UsageWidget } from './components/UsageWidget.tsx';
 import { listUrl } from './lib/listState.ts';
@@ -321,6 +322,7 @@ export function App() {
       {/* Above the routes and outside `main`: the cards are `fixed`, they
           outlive any one page, and nothing in the layout may shift for them. */}
       <NotificationToasts />
+      {update?.notReopened && <NotReopenedNotice report={update.notReopened} />}
       <main className="min-h-0 flex-1">
         <Routes>
           <Route path="/" element={<SessionListPage />} />

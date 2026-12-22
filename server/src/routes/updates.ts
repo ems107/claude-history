@@ -1,4 +1,4 @@
-import type { UpdateStatusResponse } from '@claude-history/shared';
+import type { UpdateApplyRequest, UpdateStatusResponse } from '@claude-history/shared';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.ts';
 import { refuseWhileActive } from '../util/appSessions.ts';
@@ -13,11 +13,13 @@ export function registerUpdateRoutes(app: FastifyInstance, ctx: AppContext): voi
   // the handover run in the background and are followed through `state` and
   // `progress` on GET /api/update (pushed over SSE). Holding the request open
   // for the whole download is what made a slow one look like a dead server.
-  app.post<{ Body?: { version?: string } }>('/api/update/apply', async (request, reply) => {
+  app.post<{ Body?: UpdateApplyRequest }>('/api/update/apply', async (request, reply) => {
     // An update ends with this server being killed and replaced, which takes
     // every session the app is running with it — a turn in flight, and an idle
-    // one that is still holding a transcript just the same.
-    const active = refuseWhileActive(ctx, 'update');
+    // one that is still holding a transcript just the same. Unless whoever asks
+    // has seen that list and wants them back afterwards: then they stay open
+    // until the handover, so a download that fails has closed nothing.
+    const active = request.body?.reopenSessions === true ? null : refuseWhileActive(ctx, 'update');
     if (active) return reply.code(409).send(active);
     // And the other thing this process is the only one that can finish.
     const gitBusy = refuseWhileGitBusy(ctx, 'installing an update');

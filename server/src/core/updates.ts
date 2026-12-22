@@ -1,4 +1,10 @@
-import type { UpdateProgress, UpdateRelease, UpdateState, UpdateStatusResponse } from '@claude-history/shared';
+import type {
+  NotReopened,
+  UpdateProgress,
+  UpdateRelease,
+  UpdateState,
+  UpdateStatusResponse,
+} from '@claude-history/shared';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
@@ -173,6 +179,8 @@ export class UpdateService {
   private progress: UpdateProgress | null = null;
   private lastApplyError: string | null = null;
   private lastApplyErrorAt: string | null = null;
+  private notReopened: NotReopened | null = null;
+  private beforeExit: () => Promise<void> = async () => {};
   /** Bumped by every state change and every chunk received; feeds isBusy(). */
   private lastActivity = 0;
   private lastEmitMs = 0;
@@ -206,6 +214,17 @@ export class UpdateService {
     setInterval(tick, 60_000).unref();
   }
 
+  /** Runs once the helper has taken over, and this process exits when it is done. */
+  onHandover(run: () => Promise<void>): void {
+    this.beforeExit = run;
+  }
+
+  /** What the previous process's update closed and this one could not open again. */
+  reportNotReopened(report: NotReopened): void {
+    this.notReopened = report;
+    this.emit();
+  }
+
   getStatus(): UpdateStatusResponse {
     const available = this.newerReleases();
     return {
@@ -220,6 +239,7 @@ export class UpdateService {
       progress: this.progress,
       lastApplyError: this.lastApplyError,
       lastApplyErrorAt: this.lastApplyErrorAt,
+      notReopened: this.notReopened,
     };
   }
 
@@ -429,7 +449,11 @@ export class UpdateService {
         `handing over to update-helper after ${((Date.now() - t0) / 1000).toFixed(1)}s — this server exits now; ` +
           `the helper continues in ${updateLog} and those lines are imported here on the next start`,
       );
-      setTimeout(() => process.exit(0), 500).unref();
+      setTimeout(() => {
+        void this.beforeExit()
+          .catch((err: unknown) => log.error('the open terminals could not be put away before exiting', err))
+          .finally(() => process.exit(0));
+      }, 500).unref();
     } catch (err) {
       const step = this.state;
       const detail = describeFetchError(err);

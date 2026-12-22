@@ -12,6 +12,7 @@ import type { ElevatedHost, TerminalChild } from './elevatedHost.ts';
 import type { SessionIndex } from './index.ts';
 import { pidAlive } from './live.ts';
 import { createLogger, localIso } from './logger.ts';
+import type { SessionToReopen } from './reopenSessions.ts';
 import { managedSettingsPath } from './retention.ts';
 import type { SessionChatService } from './sessionChat.ts';
 import { clampSize, loadNodePty, screenEnv, spawnLocal, type TerminalClient, TerminalScreen } from './terminalScreen.ts';
@@ -210,7 +211,7 @@ export class SessionTerminalService implements TranscriptWriter {
     // CLI instead of coming back from it — the same question the composer asks,
     // asked of the disk for the same reason: Claude Code writes no transcript
     // when the process starts, only when the first turn does.
-    const fresh = this.index.get(sessionId) === undefined && !this.transcriptExists(sessionId);
+    const fresh = !this.hasConversation(sessionId);
     const args = fresh ? ['--session-id', sessionId] : ['--resume', sessionId];
 
     const options = { cwd, env: terminalEnv(this.config, cwd), ...clampSize(cols, rows) };
@@ -303,6 +304,10 @@ export class SessionTerminalService implements TranscriptWriter {
     setTimeout(() => void this.index.refreshLive(), 300);
   }
 
+  closeAll(): void {
+    for (const sessionId of [...this.procs.keys()]) this.close(sessionId);
+  }
+
   /**
    * Is a terminal in the middle of something a restart would destroy?
    *
@@ -331,6 +336,21 @@ export class SessionTerminalService implements TranscriptWriter {
       out.push({ sessionId, busy: live?.status === 'busy', startedAt: localIso(p.startedAt) });
     }
     return out;
+  }
+
+  /** Every live terminal that `open` could bring back in another process of this app. */
+  toReopen(): SessionToReopen[] {
+    return [...this.procs.values()]
+      .filter((p) => p.screen.running && this.hasConversation(p.sessionId))
+      .map((p) => ({ sessionId: p.sessionId, elevated: p.elevated, ...p.screen.size }));
+  }
+
+  /**
+   * Has this session a transcript to resume? Asked of the index and then of the
+   * disk, because the index is a rescan behind.
+   */
+  hasConversation(sessionId: string): boolean {
+    return this.index.get(sessionId) !== undefined || this.transcriptExists(sessionId);
   }
 
   shutdown(): void {
@@ -379,7 +399,7 @@ export class SessionTerminalService implements TranscriptWriter {
       const { clients, detachedAt } = p.screen;
       if (clients.size > 0 || detachedAt === null) continue;
       if (now - detachedAt < graceMs) continue;
-      if (this.index.get(sessionId) || this.transcriptExists(sessionId)) continue;
+      if (this.hasConversation(sessionId)) continue;
       log.info(
         `closing the terminal for ${sessionId} — it never became a conversation and nobody has been ` +
           `attached for ${String(Math.round((now - detachedAt) / 1000))}s`,

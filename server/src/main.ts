@@ -10,14 +10,19 @@ import { DeepSearchService } from './core/deepSearch.ts';
 import { ElevatedHost } from './core/elevatedHost.ts';
 import { GitService } from './core/gitService.ts';
 import { GitUndoStore } from './core/gitUndo.ts';
+import { reopenSessions, saveSessionsToReopen } from './core/reopenSessions.ts';
 import { SearchService } from './core/search.ts';
 import { SessionChatService } from './core/sessionChat.ts';
 import { SessionTerminalService } from './core/sessionTerminal.ts';
 import { ShellService } from './core/shells.ts';
+import { consolesEnded } from './core/terminalScreen.ts';
 import { startUpdateLogImport } from './core/updateLogImport.ts';
 import { UpdateService } from './core/updates.ts';
 import { UsageService } from './core/usage.ts';
 import { Watcher } from './core/watcher.ts';
+
+/** Well inside the 30 s the update helper gives this process before killing it. */
+const CONSOLES_END_MS = 10_000;
 
 // No top-level await: the packaged build bundles this file to CommonJS.
 async function main(): Promise<void> {
@@ -112,6 +117,15 @@ async function main(): Promise<void> {
   onShutdown(() => elevated.shutdown());
   onShutdown(() => git.shutdown());
 
+  // Whatever is alive at the handover, not only what was when the update was
+  // asked for: one opened during the download would otherwise just die.
+  updates.onHandover(async () => {
+    saveSessionsToReopen(config.reopenFile, terminals.toReopen());
+    terminals.closeAll();
+    shells.closeAll();
+    await consolesEnded(CONSOLES_END_MS);
+  });
+
   const watcher = new Watcher(config, index);
   watcher.start();
 
@@ -131,6 +145,13 @@ async function main(): Promise<void> {
       }
     }, 3_000).unref();
   }
+
+  // Before listening, so a page that comes back finds its terminal and not a
+  // start button. Not awaited: an elevated one takes seconds, and the update
+  // helper is waiting for this port to answer.
+  void reopenSessions(config.reopenFile, terminals, index).then((report) => {
+    if (report) updates.reportNotReopened(report);
+  });
 
   try {
     await app.listen({ host: bind.host, port: config.port });

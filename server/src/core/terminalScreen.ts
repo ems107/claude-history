@@ -157,6 +157,10 @@ export class TerminalScreen {
     return this.child && this.exit === null && this.child.pid > 0 ? this.child.pid : null;
   }
 
+  get size(): { cols: number; rows: number } {
+    return { cols: this.cols, rows: this.rows };
+  }
+
   /** The process ended by itself: recorded, and said to whoever is watching. */
   ended(exitCode: number | null): void {
     this.exit = { code: exitCode, at: localIso(new Date()) };
@@ -368,8 +372,27 @@ export function spawnLocal(
   }
 }
 
+/** The pseudo-consoles of this process whose program has not ended yet. */
+const consoles = new Set<IPty>();
+
+/**
+ * Waits for every one of them to end, `ms` at most.
+ *
+ * What a process that has just closed its terminals does before exiting.
+ * Measured: exiting right after closing them, or closing them from an `exit`
+ * handler, leaves node hung for good with nothing listening, because node-pty
+ * finishes the closing on an event loop that no longer runs.
+ */
+export async function consolesEnded(ms: number): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (consoles.size > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+  if (consoles.size > 0) log.warn(`${consoles.size} terminal(s) had not ended after ${ms} ms`);
+}
+
 /** A pseudo-console of our own, seen as the `TerminalChild` the service holds. */
 function localChild(pty: IPty, kill: KillScope): TerminalChild {
+  consoles.add(pty);
+  pty.onExit(() => consoles.delete(pty));
   return {
     get pid() {
       return pty.pid;
