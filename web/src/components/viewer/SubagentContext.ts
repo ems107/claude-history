@@ -36,6 +36,8 @@ export interface SubagentContextValue {
    * same set (`buildToolCallIndex`).
    */
   hasCall(toolUseId: string): boolean;
+  /** The same of a message, asked before offering to go to it. */
+  hasMessage(uuid: string): boolean;
   /**
    * The two halves of one pairing, and the two buttons that walk it — `↑ the
    * call` on a notice panel, `↓ the answer` on the call it came from. Null means

@@ -1,3 +1,5 @@
+import { sequenceDiff } from './sequenceDiff.ts';
+
 /**
  * Marking the words that actually changed inside a pair of diff lines.
  *
@@ -40,15 +42,6 @@ export function wordDiff(oldText: string, newText: string): { del: WordSpan[]; a
   const b = tokenize(newText);
   if (a.length === 0 || b.length === 0) return null;
 
-  // Longest common subsequence over tokens. The lines are capped above, so the
-  // table stays small.
-  const table: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) {
-      table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
-    }
-  }
-
   const del: WordSpan[] = [];
   const add: WordSpan[] = [];
   const push = (into: WordSpan[], text: string, hit: boolean): void => {
@@ -57,24 +50,10 @@ export function wordDiff(oldText: string, newText: string): { del: WordSpan[]; a
     else into.push({ text, hit });
   };
 
-  let i = 0;
-  let j = 0;
-  while (i < a.length && j < b.length) {
-    if (a[i] === b[j]) {
-      push(del, a[i], false);
-      push(add, b[j], false);
-      i++;
-      j++;
-    } else if (table[i + 1][j] >= table[i][j + 1]) {
-      push(del, a[i], true);
-      i++;
-    } else {
-      push(add, b[j], true);
-      j++;
-    }
+  for (const { kind, text } of sequenceDiff(a, b)) {
+    if (kind !== '+') push(del, text, kind === '-');
+    if (kind !== '-') push(add, text, kind === '+');
   }
-  while (i < a.length) push(del, a[i++], true);
-  while (j < b.length) push(add, b[j++], true);
 
   // Two lines with almost nothing in common are two different lines, not an
   // edit, and marking every token in both is worse than marking none. Measured

@@ -90,7 +90,7 @@ export function registerFileRoutes(app: FastifyInstance, ctx: AppContext): void 
   /**
    * Read one local file for the viewer panel.
    *
-   * This is the one place the app reads outside `~/.claude`, so it carries its
+   * It reads outside `~/.claude`, wherever a transcript points, so it carries its
    * own same-origin check: the global hook in app.ts guards only the methods
    * that change state, and a GET that can read any file the user can read has
    * no business answering a page that is not ours. (A cross-origin fetch could

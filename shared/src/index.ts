@@ -10,6 +10,7 @@ export * from './costDrivers.ts';
 export * from './fold.ts';
 export * from './match.ts';
 export * from './searchText.ts';
+export * from './instructionText.ts';
 export * from './unread.ts';
 export * from './live.ts';
 export * from './backgroundTasks.ts';

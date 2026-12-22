@@ -149,6 +149,13 @@ export function squareClass(active = false): string {
 export const BAR_H = 'max-md:h-10';
 
 /**
+ * The small button that goes to a place in the conversation: `↓ here`, `↓ 2/3 uses`.
+ * It sits at the end of a dense row, so on a desktop it is as small as its words.
+ */
+export const jumpClass =
+  'shrink-0 cursor-pointer rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] text-[var(--text-dim)] tabular-nums hover:border-[var(--text-dim)] hover:text-[var(--text)] max-md:min-h-10 max-md:px-3';
+
+/**
  * A segmented control: two or three choices in one box, exactly one of them on.
  *
  * For a choice about WHAT YOU ARE LOOKING AT — commits or the working tree, a

@@ -35,6 +35,7 @@ import { registerSearchRoutes } from './routes/search.ts';
 import { registerSettingsRoutes } from './routes/settings.ts';
 import { registerSessionRoutes } from './routes/sessions.ts';
 import { registerStarRoutes } from './routes/stars.ts';
+import { registerLoadedRoutes } from './routes/loaded.ts';
 import { registerRequestRoutes } from './routes/requests.ts';
 import { registerSubagentRoutes } from './routes/subagents.ts';
 import { registerShellRoutes } from './routes/shells.ts';
@@ -171,6 +172,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   registerSessionRoutes(app, ctx);
   registerSearchRoutes(app, ctx);
   registerSubagentRoutes(app, ctx);
+  registerLoadedRoutes(app, ctx);
   registerRequestRoutes(app, ctx);
   registerThinkingSettingRoutes(app, ctx);
   registerBashEditDiffSettingRoutes(app, ctx);

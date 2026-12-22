@@ -13,13 +13,14 @@ const base = {
 };
 
 /**
- * Ten shapes that have to be told apart at 16 px, so each one says what its
+ * Shapes that have to be told apart at 16 px, so each one says what its
  * panel is ABOUT rather than what kind of thing it is: three bars for the
  * ledger, a checklist for the plan, a tree of files for the project it ran in,
  * two commits diverging for the branch review, a pencil for what was edited,
  * an arrow leaving a tray for what was handed over, a link for a path merely
  * named, an open folder for the workspace it wrote in, a fork for the agents,
- * a plug for what was plugged in, a graph for the lineage. Same stroke and
+ * a plug for what was plugged in, a stack of sheets for what was loaded, a
+ * graph for the lineage. Same stroke and
  * same grid as `components/icons.tsx`.
  *
  * Three pairs could be confused and are drawn apart on purpose. `scratchpad`
@@ -111,6 +112,15 @@ export const PANEL_ICONS: Record<PanelKey, () => import('react').ReactElement> =
       <path d="M10 2v3" />
       <path d="M3.5 5h9v2.5a4.5 4.5 0 0 1-9 0Z" />
       <path d="M8 12v2" />
+    </svg>
+  ),
+  // Sheets in a pile, the top one whole: instructions laid one over another,
+  // which is how Claude is given them.
+  loaded: () => (
+    <svg {...base}>
+      <path d="M8 2.2 14 5.4 8 8.6 2 5.4Z" />
+      <path d="m2.4 8.4 5.6 3 5.6-3" />
+      <path d="m2.4 11.2 5.6 3 5.6-3" />
     </svg>
   ),
   // A prompt in a window: the only panel here that is typed into.

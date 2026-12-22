@@ -1327,6 +1327,8 @@ export interface SessionDetail {
   fileChanges: FileChange[];
   /** The MCP servers this session had, and what became of them. Empty where the CLI wrote nothing. */
   mcp: McpPicture;
+  /** Whether it says what Claude was given to work with — `LoadedContextResponse`, which is fetched apart. */
+  hasLoadedContext: boolean;
   /** What the session's requests share — see `MessageItem.request`. Empty before CLI 2.1.300. */
   requests: RequestTables;
   /** What made it expensive, as tokens by reason (`shared/src/costDrivers.ts`): this transcript's requests only. */

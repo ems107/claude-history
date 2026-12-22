@@ -17,14 +17,16 @@ import { FoldHeader } from './FoldHeader.tsx';
 export function Fold({
   label,
   className = 'text-[var(--text-dim)] hover:text-[var(--text)]',
+  defaultOpen = false,
   children,
 }: {
   label: string;
   /** The colour of the line, for a note that belongs to an amber or sky figure. */
   className?: string;
+  defaultOpen?: boolean;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   return (
     <>
       <FoldHeader

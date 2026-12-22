@@ -156,7 +156,7 @@ Every `pending` item, and every `implement` whose commit is not linked yet, grou
 - **[implement · idea]** "Fixed background hooks failing silently". Part of [2.1.326](#21326)'s hooks panel.
 - **[implement · idea]** "Added `model` and `context_window.context_window_size` to what tool, permission and Stop hooks receive". This extends [2.1.303](#21303) (the share of the context window): the CLI states the window in use, the figure that item has to get per model. It is also a datum for [2.1.287](#21287)'s mod.
 - **[pending · idea]** **To decide: name a model switch made by safeguards.** "Automatic model switching for messages that safeguards flag as cryptanalysis: Fable 5.2 switches to Fable 5.1, and Opus 5.5 to Opus 5". The re-cache it causes reads `model-changed`. It could say "safeguards moved this reply to Opus 5" (`message.safeguard_results` is on disk since [2.1.318](#21318)). This extends the landed [2.1.280](#21280).
-- **[tolerate · reads]** *(corpus)* `attachment:dynamic_skill`: `168a4354` opens and draws. Calls planned beside a question no longer run, and come back with `toolDenialBeforeRun` (6 lines since 2.1.331): `14974e38` draws them as calls that did not run.
+- **[implement · reads]** *(corpus)* `attachment:dynamic_skill`, read for [what a session was given](AI_TRANSCRIPTS.md#what-a-session-was-given): it names the folder a project's skill came from. **[tolerate · reads]** Calls planned beside a question no longer run, and come back with `toolDenialBeforeRun` (6 lines since 2.1.331): `14974e38` draws them as calls that did not run.
 - *Not applicable:* resuming failed or stopped workflows with `p`; the fast-mode credits notice; `/release-notes` renamed `/changelog`; Stop ending a command "Send now" had moved to the background.
 
 ## 2.1.341
@@ -302,7 +302,7 @@ Every `pending` item, and every `implement` whose commit is not linked yet, grou
 - **[implement · idea]** **Say where a transcript has a hole.** "Added a line when a resumed session's earlier messages can't be loaded". The viewer draws a tree that reaches a parent missing from the file without a word: 3 sessions here. It would mark the place, and count the lines that did not parse ([2.1.332](#21332)).
 - **[implement · idea]** *(corpus)* `system.failedHookErrorIndexes` (on `stop_hook_summary`). Part of [2.1.326](#21326)'s hooks panel.
 - **[implement · idea]** "Fixed a finished subagent resuming on the model and effort of a sibling". This extends [2.1.292](#21292): each agent's model and effort as its own lines record them. One agent here ran on two models (`agent-a42b1126`).
-- **[tolerate · reads]** *(corpus)* `attachment:output_style`, `output_style_instructions`: `01367eea` opens and draws.
+- **[implement · reads]** *(corpus)* `attachment:output_style`: part of [what a session was given](AI_TRANSCRIPTS.md#what-a-session-was-given). **[tolerate · reads]** `output_style_instructions`: `01367eea` opens and draws.
 - *Not applicable:* a nested agent's notice reaching the main transcript outside auto mode (none here); `/status` listing broken files.
 
 ## 2.1.326

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import hljs from 'highlight.js/lib/common';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api/client.ts';
+import { useFileRead } from '../../api/useFileRead.ts';
 import { useHideLocalOnly, useLocalOnly } from '../../api/useLocal.ts';
 import { offsetsOf } from '../../lib/anchors.ts';
 import { lineAt, resolveFileAnchor } from '../../lib/fileAnchors.ts';
@@ -71,10 +72,7 @@ export function FileViewerPanel({
   // it as well means two links into the same file at different lines share one
   // read.
   const refPath = fileRef.path;
-  const query = useQuery({
-    queryKey: ['file', sessionId, refPath],
-    queryFn: () => api.fileRead(sessionId, refPath),
-  });
+  const query = useFileRead(sessionId, refPath);
   const data = query.data;
 
   const scroller = useRef<HTMLDivElement | null>(null);

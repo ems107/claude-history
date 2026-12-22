@@ -623,6 +623,111 @@ export interface McpLogsResponse {
   servers: McpServerLog[];
 }
 
+// ---- What the session was given to work with ----
+
+/**
+ * When something stopped being offered, or null while it still was at the last
+ * word the transcript has. "Withdrawn" and never "deleted", for the reason the
+ * MCP tools use that word: the transcript says it is not on the list any more,
+ * not why.
+ */
+type Withdrawn = string | null;
+
+/** One use of a skill or an agent, as a place in the conversation to go to. */
+export interface LoadedUse {
+  /** Claude called it: the tool call. */
+  toolUseId: string | null;
+  /** Somebody typed it as a command: the line that says so. */
+  uuid: string | null;
+}
+
+/** An instruction file: CLAUDE.md in any of its forms, or a memory index. */
+export interface LoadedInstruction {
+  path: string;
+  /** Claude Code's own word: `User`, `Project`, `Local`, `AutoMem`. Passed through, so a new one still shows. */
+  type: string;
+  /** The text Claude was given, whole — the last one, where the file changed during the session. */
+  text: string;
+  /** When that text was loaded. */
+  since: string | null;
+  /** How many times the session was given a different text for it than it had. */
+  changes: number;
+  /**
+   * What brought it in, for a file Claude Code loads when something it applies
+   * to is touched: a subfolder's CLAUDE.md, a rule with paths. Null for the ones
+   * loaded at the start, and with no place in it where nothing says which call it was.
+   */
+  trigger: LoadedUse | null;
+  withdrawn: Withdrawn;
+  /** The file today against what was loaded (`sinceLoaded`). */
+  disk: 'same' | 'changed' | 'gone' | 'unreadable';
+}
+
+export type SkillOrigin = 'bundled' | 'project' | 'user' | 'claude-ai' | 'plugin' | 'unknown';
+
+export interface LoadedSkill {
+  name: string;
+  /** What it is typed as, where the list gives a second name: `ship-local (ship)`. */
+  alias: string | null;
+  /** As the list worded it. Null when Claude Code listed the bare name. */
+  description: string | null;
+  /** False for one that was used without ever being on the list: a skill can hide itself from the model. */
+  offered: boolean;
+  withdrawn: Withdrawn;
+  uses: LoadedUse[];
+  origin: SkillOrigin;
+  /** Which project folder or which plugin, where the origin has more than one. */
+  source: string | null;
+  /**
+   * What the origin rests on. The transcript lists NAMES, so for a skill nobody
+   * used it is worked out from today's disk:
+   *
+   * - `recorded`: the transcript says it, as it does for most skills that were used
+   * - `matched`: a file of that name holds the description that was offered
+   * - `named`: a file has that name, and its description differs or was not listed
+   * - `assumed`: no file anywhere — a bare name is then taken for one Claude Code
+   *   ships, a prefixed one for something since removed
+   */
+  evidence: 'recorded' | 'matched' | 'named' | 'assumed';
+  /** Its folder, or every folder that fits equally well. */
+  folders: string[];
+}
+
+export interface LoadedAgent {
+  name: string;
+  description: string;
+  /** Null where the CLI did not say. */
+  builtIn: boolean | null;
+  withdrawn: Withdrawn;
+  uses: LoadedUse[];
+}
+
+/** The block of instructions an MCP server adds to the context. */
+export interface LoadedServerInstructions {
+  name: string;
+  text: string;
+  withdrawn: Withdrawn;
+}
+
+/**
+ * What Claude was given besides the conversation: instruction files, skills,
+ * agents, what the MCP servers had to say. Read out of the transcript, so it is
+ * what THIS session had and not what the machine offers now.
+ *
+ * An endpoint of its own because it is heavy — an `instructions` line runs to
+ * 60 KB on average — and nobody opening a conversation should pay for it.
+ */
+export interface LoadedContextResponse {
+  /** False when the CLI was too old to write them down (before 2.1.263), which is not the same as none. */
+  instructionsRecorded: boolean;
+  /** In the order Claude was given them. */
+  instructions: LoadedInstruction[];
+  skills: LoadedSkill[];
+  agents: LoadedAgent[];
+  serverInstructions: LoadedServerInstructions[];
+  outputStyle: string | null;
+}
+
 export interface PromptEntry {
   display: string; // full typed prompt text
   timestamp: number; // epoch ms

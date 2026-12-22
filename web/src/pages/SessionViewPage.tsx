@@ -49,6 +49,7 @@ import { FollowBottomButton, PILL_CORNER_PX, useFollowBottom } from '../componen
 import { Inspector } from '../components/viewer/Inspector.tsx';
 import { InspectorRail } from '../components/viewer/InspectorRail.tsx';
 import { LineagePanel } from '../components/viewer/LineagePanel.tsx';
+import { LoadedPanel } from '../components/viewer/LoadedPanel.tsx';
 import { McpPanel } from '../components/viewer/McpPanel.tsx';
 import { RequestColumn } from '../components/viewer/RequestColumn.tsx';
 import { RequestContext } from '../components/viewer/RequestContext.ts';
@@ -712,6 +713,7 @@ export function SessionViewPage() {
       goToCall: (toolUseId) => jumpTo(TOOL_PARAM, toolUseId),
       goToMessage: (uuid) => jumpTo('msg', uuid),
       hasCall: (toolUseId) => toolCalls.drawn.has(toolUseId),
+      hasMessage: (uuid) => toolCalls.messages.has(uuid),
       callOf: (noticeUuid) => toolCalls.callOfNotice.get(noticeUuid) ?? null,
       answerTo: (toolUseId) => toolCalls.answerOfCall.get(toolUseId) ?? null,
     }),
@@ -1058,6 +1060,7 @@ export function SessionViewPage() {
     scratchpadCount: scratchpad.data?.entries.length ?? 0,
     agentCount: session?.subagents.length ?? 0,
     mcp: session?.mcp ?? null,
+    hasLoadedContext: session?.hasLoadedContext ?? false,
     hasRequests,
     hasLineage: !!session && (session.ancestry.forkedFrom !== null || session.ancestry.descendants.length > 0),
     agents: { open: agentsOpen, toggle: toggleAgents, close: closeAgents },
@@ -1636,6 +1639,8 @@ export function SessionViewPage() {
         );
       case 'mcp':
         return <McpPanel sessionId={id} mcp={session.mcp} onGoToMessage={(uuid) => jumpTo('msg', uuid)} />;
+      case 'loaded':
+        return <LoadedPanel sessionId={id} projectPath={projectPath} />;
       case 'requests':
         return (
           <RequestsPanel

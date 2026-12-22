@@ -323,7 +323,7 @@ Four rules, each measured, all four implemented in `createMcpTracker` (`parser.t
 
 **There is no reliable way to group these by CLI run, so nothing tries.** `session_id` is absent from most of them (they are written before any request goes out — `enricher.ts` already comments on the same thing), and "re-announces the built-in tools" is a false discriminator: deltas of 2 tools do it every time plan mode is toggled. The timeline of stamped events says the same thing without inventing a structure the file does not have.
 
-Every one of the 820 carries a `uuid`, so `replayFilter` drops a replayed copy for free. Two sibling types are unread: `deferred_tools_record` (91 lines) holds `name` + `description` + `input_schema` for the tools a `ToolSearch` actually fetched, and `mcp_instructions_delta` (5) the instruction block a server contributes (`claude-in-chrome`).
+Every one of the 820 carries a `uuid`, so `replayFilter` drops a replayed copy for free. One sibling type is unread: `deferred_tools_record` (91 lines) holds `name` + `description` + `input_schema` for the tools a `ToolSearch` actually fetched. The other, `mcp_instructions_delta`, is part of [what a session was given](#what-a-session-was-given).
 
 ### The CLI's own MCP logs — the only place that says WHY
 
@@ -346,6 +346,33 @@ And `sqlserver-dat`'s `CONNECT_TIMEOUT` turns out to be *"Sources changed, rebui
 Also here and nowhere else: `Successfully connected (transport: stdio) in Nms` — the real handshake, 10,267 ms for `sqlserver-dat` in `b7505527` — the server's declared capabilities, and every tool call with its own duration.
 
 **It is read lazily, by its own endpoint** (`/api/sessions/:id/mcp-logs`), because answering means reading a project’s whole log folder and filtering it by session — 239 files and 670 KB at the busiest project here — and no conversation should pay for that. Its stderr carries connection details (`MCP SQL Server initialized for localhost\SQLENTDEV:1433, Database: dat1, User: pccom`): local-only, so not a leak, but it is drawn and never indexed.
+
+### What a session was given
+
+**The transcript announces everything Claude is given besides the conversation**, each kind in an `attachment` type of its own, written before the first request and again when it changes or the session is resumed. `core/loadedContext.ts` reads them. Measured on 22/12/2026 over 1,156 main transcripts:
+
+| `attachment.type` | What it holds | Where it is |
+| --- | --- | --- |
+| `instructions` | `files[]`: `path`, `type` (`User`, `Project`, `Local`, `AutoMem`) and the whole `content`, in the order Claude gets them | 609 sessions, all of them CLI ≥ 2.1.263 |
+| `nested_memory` | one such file, loaded when something it applies to was touched: a subfolder's CLAUDE.md, a rule with `paths` | 73 sessions |
+| `skill_listing` | `names[]` and the list as text (`content`) | 1,071 |
+| `agent_listing_delta` | `addedTypes` with `addedLines`, `removedTypes`, and `builtInTypes` in recent versions | 1,071 |
+| `mcp_instructions_delta` | `addedNames` with `addedBlocks`, `removedNames` | 250 |
+| `output_style` | the style's name, once per turn | 34 |
+
+- **An `instructions` line with `changed: true` is a patch; without it, the whole list.** On a resume or a compaction the CLI writes only the files whose text differs from what the session had: 92 of 93 such lines hold nothing unchanged. Read as the whole list, they lose every file that did not change. A file that is gone is named in `removed`, a list of paths no session of this corpus had: it was measured by deleting one between two runs. A line without `changed` never dropped a file here (77 of 77).
+- **An `@import` and a file of `.claude/rules` are entries of their own**, both `Project`, after the file that brings them. No `instructions` line names a project's files when the session runs inside Claude Code's own temp folder (`%TEMP%\claude`), so a scratchpad is no place to test this.
+- **"None" and "not written" are told apart by `environment`.** It arrived in 2.1.263 with `instructions` and is written even where no file was loaded (94 sessions). A session with neither predates both.
+- **The text is not always the file's**, so a plain comparison calls an untouched file changed. Measured with 2.1.355: outer blanks go and line endings stay; frontmatter goes; an HTML comment that is a block of its own goes, whatever follows it on the line stays, and one inside a line, a list, a quote, a `<div>` or a code block is kept. A MEMORY.md is cut at 200 lines or 25,000 characters, counted once its comments are out and at the end of a line unless that one line is over by itself, with `> WARNING: MEMORY.md is …` in place of the rest.
+  - **So the question asked is whether taking whole comments out of the file can leave what Claude was given** (`sinceLoaded`, `shared/src/instructionText.ts`), never which ones the CLI takes out. Repeating its Markdown rules was tried, and every odd file found another way to call itself changed. The cost: an edit to spacing alone, or a comment Claude never saw, does not count as a change.
+  - Of the files here nobody had written to since a session loaded them, all 32 come out equal, and so do 28 files written to be difficult.
+- **What brought a nested file in has to be looked for.** The calls of one reply run together, and the files they all brought in are written after the last result, so the result just before often names another call. The one to credit opened a file in that folder (Read, Edit, Write), or is a command naming the folder, or was the reply's only call. For a rule with `paths` (`isRule`) only the last holds: what brings it in is a file it is about, never one in its own folder. A Grep or a Glob naming it is no evidence: here a Read was always beside it. Of 121, 117 have one and nothing says which for the rest.
+- **`isInitial: true` is a whole list, for skills and agents alike**, so a name missing from a later one is no longer offered. Otherwise the line adds, and may name again something already there with new wording.
+- **A skill's description runs until the next NAME, not until the next dash**: `claude-api`'s holds lines of its own that start with one. An entry can carry a second name, `- ship-local (ship): …`, which is what the user types, and can be the bare name with no description. A file that states no description is listed by its first line, without the `#` of a heading and cut to 100 characters with `...`.
+- **The list says what a skill is called and never where it lives.** One that was USED usually leaves that: an `isMeta` line after the call opens with `Base directory for this skill: <folder>`, and newer versions add `invokedSkill: {name, path}`, where `path` starts with `plugin:`, `bundled:` or `projectSettings:`. `sourceToolUseID` names the call; without one, it was the command typed just before. The folder wins over the word, because the CLI calls a skill claude.ai synced down a plugin's. A command file leaves neither, only `toolUseResult.commandName`, and its name can have a prefix too (`.claude/commands/frontend/build.md` is `frontend:build`), so a prefix alone does not make a plugin. A `dynamic_skill` line names the folder of a project skill found on the way (`skillDir`), used or not. Where the session already had one of that name, the new one is offered as `apps/web:deploy`, and its folder is `skillDir\deploy`.
+- **For the rest, `core/skillFiles.ts` looks on today's disk** and says how sure it is. Skills live in `.claude/skills` and `.claude/commands` of the session's folder and of every folder above it, in `~/.claude/skills`, in `skills/synced/<account>` (offered as `anthropic-skills:<name>`), in `plugins/synced/<account>/<plugin>~g<N>` and in each `installPath` of `plugins/installed_plugins.json`. Of two project folders with the same skill, the nearest to the session wins (measured); between a project's and the user's nothing here says which, so both are given. Claude Code's own have no file at all, so "no file and no prefix" is what identifies them.
+- **A skill with `disable-model-invocation: true` is not on the list**, so the list is what Claude was offered and not what was installed.
+- **Hooks, permissions and settings are announced nowhere.** Only a hook that ran leaves a trace.
 
 ### The stop marker (`[Request interrupted by user]`)
 

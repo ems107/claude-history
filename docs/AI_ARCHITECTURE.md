@@ -65,11 +65,13 @@ It is a contract worth its weight, because the gap was drawn every time. Losing 
 
 REST endpoints; the response shapes are in `shared/src/api.ts` and are not restated here.
 
-`files` is the one endpoint that leaves `~/.claude` — see below. Every state its `read` can report — missing, a folder, binary, truncated — is a 200 the panel draws, because the path is still worth showing and the folder still worth opening.
+`files` is the endpoint that leaves `~/.claude` for whatever a transcript names — see below. Every state its `read` can report — missing, a folder, binary, truncated — is a 200 the panel draws, because the path is still worth showing and the folder still worth opening.
 
 Its `image` sibling serves the bytes of one picture to an `<img src>`, and **diverges on exactly that point**: a missing file is a **404** there, because the consumer is an `<img>` with no state to draw, only `onError`. It exists because `read` structurally cannot do this — a PNG has NUL bytes in its signature, so it is a `binary: true` with nothing attached — and because bytes must not ride in the conversation payload ([AI_TRANSCRIPTS.md](AI_TRANSCRIPTS.md)): `SendUserFile` keeps none, so the payload would read disk on every parse and a live session re-parses on every event. Its own `isSameOrigin` is what makes it safe to point an `<img>` at rather than a hole opened by one — a subresource of our page sends `Sec-Fetch-Site: same-origin`, a foreign page embedding the same URL sends `cross-site` and gets 403.
 
 The third, `stats`, answers `stat` and nothing else for a BATCH of paths, and is the only read here that is a POST. Two reasons, both structural: these are absolute scratchpad paths of 130–400 characters and a session's worth of them does not fit in a request line, and the method is what earns it the global same-origin hook instead of a private `isSameOrigin` — on a GET the absence of `Origin` means nothing, on a POST it means plenty. It caps the batch (`MAX_STAT_PATHS`) so it cannot become a filesystem scanner, refuses the whole request only over the session id (which every path is resolved against), and reports an unresolvable or unreadable path as a 200 entry with `error` beside the other twenty. It echoes each `ref` back verbatim so the caller joins on identity rather than re-deriving the resolution rule.
+
+`loaded` leaves it too, for two things only: the instruction files the transcript itself names, to say whether each has changed since, and the skill folders of the session's project and of its plugins. No path comes from the browser, and it carries its own same-origin check.
 
 ### `web/src/`
 
@@ -234,4 +236,4 @@ from search.
 
 ## Verify
 
-[AI_TESTING.md](AI_TESTING.md) — checks 1, 5, 8 (hiding), 21 (the files endpoint), 25 (starred messages), 28 (the image endpoint), 48 (the scratchpad listing), 61 (the other folder that comes from a request), and the same-origin cases in 19.
+[AI_TESTING.md](AI_TESTING.md) — checks 1, 5, 8 (hiding), 21 (the files endpoint), 25 (starred messages), 28 (the image endpoint), 48 (the scratchpad listing), 79 (the loaded context), 61 (the other folder that comes from a request), and the same-origin cases in 19.
