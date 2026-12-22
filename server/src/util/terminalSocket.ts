@@ -14,6 +14,14 @@ const log = createLogger('terminal');
  */
 const MAX_INPUT_BYTES = 64 * 1024;
 
+/** Final: the browser does not retry it. */
+const CLOSE_REFUSED = 1008;
+/**
+ * Not final, so the browser does retry: this socket carries the cookie it was
+ * opened with, and another tab may have signed in again since.
+ */
+const CLOSE_SIGNED_OUT = 4401;
+
 /** Whatever keeps terminals by id: the embedded ones, or the shells. */
 interface TerminalHost {
   attach(id: string, client: TerminalClient): () => void;
@@ -39,13 +47,13 @@ export function serveTerminalSocket(
   unknown: string | null,
   allowed: () => boolean,
 ): void {
-  const refuse = (reason: string): void => {
+  const refuse = (reason: string, code = CLOSE_REFUSED): void => {
     try {
       socket.send(JSON.stringify({ t: 'error', message: reason }));
     } catch {
       // Already gone.
     }
-    socket.close(1008, reason.slice(0, 120));
+    socket.close(code, reason.slice(0, 120));
   };
 
   if (!isSameOrigin(request)) {
@@ -62,7 +70,7 @@ export function serveTerminalSocket(
     if (socket.readyState !== socket.OPEN) return false;
     if (allowed()) return true;
     log.warn(`cut off a terminal socket for ${id}: its browser is no longer signed in`);
-    refuse('Sign in again to use this terminal.');
+    refuse('Sign in again to use this terminal.', CLOSE_SIGNED_OUT);
     return false;
   };
 
