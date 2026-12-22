@@ -1156,7 +1156,7 @@ groups is what check 43's `pre-loss` guard fires on.
 - **The folder.** Pick a message whose line carries another `cwd` than the session's, run `Get-Location`, and it prints the message's. `+ New PowerShell` prints the session's.
 - **The block arrives whole**: one that starts and ends with `"` and has several spaces inside, quotes, backslashes, several lines, `ñ €`, and one near `MAX_COMMAND_CHARS`. A longer one is refused in the panel.
 - **The prompt is clean** on opening, and again after a reload: `[?1;2c` typed at it is the pseudo-console's question reaching the browser. The prompt comes in well under three seconds.
-- **The keys follow the tab**: pick another one, or the one already shown, and type without clicking the terminal. On a phone picking one does not raise the keyboard.
+- **The keys follow the tab**: pick another one, or the one already shown, and type without clicking the terminal. On a phone picking one does not raise the keyboard. Nothing else takes the focus: not reopening the panel, not crossing the phone's width.
 - **Shift+Enter** adds a line (`>>`) and prints nothing.
 - **Closing** ends a `ping -t` running in it and leaves a `start notepad` alone. A typed `exit` removes the tab of an empty shell; one opened by `Run` keeps it, with its output and its code.
 - **The guard.** With one open, *Stop server* refuses with a dialog that lists it, and clearing the cache does not mind it.

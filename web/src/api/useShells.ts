@@ -19,6 +19,8 @@ export interface ShellsState {
    * object each time, so picking the one already shown gives them back to it.
    */
   focusRequest: { id: string } | null;
+  /** Good for one time: left pending, it would take the focus whenever the panel came back. */
+  focusTaken: () => void;
 }
 
 /** The PowerShells of one session. Kept fresh by `shells-changed` in `useEvents`. */
@@ -42,6 +44,8 @@ export function useShells(sessionId: string): ShellsState {
     setSelectedId(id);
     setFocusRequest({ id });
   }, []);
+
+  const focusTaken = useCallback(() => setFocusRequest(null), []);
 
   const refresh = useCallback(
     () => queryClient.invalidateQueries({ queryKey: ['shells', sessionId] }),
@@ -92,5 +96,6 @@ export function useShells(sessionId: string): ShellsState {
     error,
     refresh: () => void refresh(),
     focusRequest,
+    focusTaken,
   };
 }
