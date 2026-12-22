@@ -12,7 +12,7 @@ import { ViewMenu } from '../components/viewer/ViewMenu.tsx';
 import { WorkingIndicator } from '../components/viewer/WorkingIndicator.tsx';
 import { handover } from '../lib/handover.ts';
 import { listUrl } from '../lib/listState.ts';
-import { replaceUnderSheets, useCramped } from '../lib/mobile.ts';
+import { replaceUnderSheets, useTerminalNeedsRoom } from '../lib/mobile.ts';
 import { sortProjectsByName } from '../lib/projects.ts';
 import { useViewPrefs, WIDTH_FULL, ZOOM_DEFAULT } from '../lib/viewPrefs.ts';
 
@@ -223,7 +223,7 @@ export function NewSessionPage() {
   const [error, setError] = useState<string | null>(null);
   const [terminalFull, setTerminalFull] = useState(false);
   const onTerminalLayout = useCallback((layout: { full: boolean }) => setTerminalFull(layout.full), []);
-  const cramped = useCramped();
+  const terminalNeedsRoom = useTerminalNeedsRoom();
   /** Prompts the server has taken, before Claude Code has written them down. */
   const [pending, setPending] = useState<{ text: string; at: number }[]>([]);
   const folderBox = useRef<HTMLInputElement>(null);
@@ -476,7 +476,7 @@ export function NewSessionPage() {
           read. No title (Claude names it), no counts, no fold controls. */}
       <div
         className={`border-b border-[var(--border)] px-4 py-3 max-md:px-3 max-md:py-2 ${
-          draft && terminalFull && cramped ? 'hidden' : ''
+          draft && terminalFull && terminalNeedsRoom ? 'hidden' : ''
         }`}
       >
         <div className="flex items-center gap-2 max-md:flex-wrap max-md:gap-y-1.5">
@@ -491,7 +491,7 @@ export function NewSessionPage() {
             />
           )}
           <h1 className="min-w-0 flex-1 truncate text-base font-semibold">New session</h1>
-          <span className="flex shrink-0 items-center gap-1.5">
+          <span className="flex shrink-0 items-center gap-1.5 max-md:shrink max-md:flex-wrap max-md:justify-end">
             {draft && (
               <>
                 {notAsked && (

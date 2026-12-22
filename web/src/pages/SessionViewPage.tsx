@@ -34,7 +34,7 @@ import { buildToolCallIndex } from '../lib/toolCalls.ts';
 import { isFromTerminal } from '../lib/terminalPrefs.ts';
 import { turnActivity } from '../lib/turnActivity.ts';
 import { useInspector } from '../lib/inspector.ts';
-import { useBackDismiss, useCramped, useHideOnScroll, useIsMobile, useIsTyping } from '../lib/mobile.ts';
+import { useBackDismiss, useHideOnScroll, useIsMobile, useIsTyping, useTerminalNeedsRoom } from '../lib/mobile.ts';
 import { useColumnWidth, useSideLayout } from '../lib/sideColumns.ts';
 import { useReadingPrefs } from '../lib/readingPrefs.ts';
 import { useViewPrefs, WIDTH_FULL, ZOOM_DEFAULT } from '../lib/viewPrefs.ts';
@@ -1025,7 +1025,7 @@ export function SessionViewPage() {
    * before would arrive folded over a conversation scrolled to 0, with the
    * strip below it standing empty because there is nothing above to fill it.
    */
-  const cramped = useCramped();
+  const terminalNeedsRoom = useTerminalNeedsRoom();
   const revealHeader = headerFold.reveal;
   useEffect(() => {
     revealHeader();
@@ -1038,10 +1038,8 @@ export function SessionViewPage() {
    * goes, and comes back when the keyboard does.
    */
   const typing = useIsTyping();
-  /** Something in the header is being typed into: the session's name. */
-  const [headerTyping, setHeaderTyping] = useState(false);
   /** The header, folded away: read past, on a phone, or in the way of a terminal. */
-  const headerAway = terminalLayout.full ? cramped && !headerTyping : mobile && headerFold.hidden;
+  const headerAway = terminalLayout.full ? terminalNeedsRoom : mobile && headerFold.hidden;
   /** Changes whenever the page goes to something in the conversation ([useGiveWay]). */
   const lookingAt = `${msg ?? ''} ${tool ?? ''} ${String(jumps)} ${String(finder.asked)}`;
 
@@ -1708,11 +1706,7 @@ export function SessionViewPage() {
             // Anything that opens while it is tucked away — the title editor,
             // the ⋮ sheet — needs it back, and the sheet is `fixed` so only the
             // first of those would have been off screen.
-            onFocusCapture={(e) => {
-              headerFold.reveal();
-              setHeaderTyping(e.target instanceof HTMLInputElement);
-            }}
-            onBlurCapture={() => setHeaderTyping(false)}
+            onFocusCapture={() => headerFold.reveal()}
           >
             <SessionHeader
               detail={session}

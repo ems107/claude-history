@@ -41,14 +41,34 @@ export const MOBILE_QUERY = '(width < 48rem)';
 const SHORT_QUERY = '(height < 500px)';
 
 /**
- * Too low for a page's header to stay above a terminal: short, and wider than
- * tall. That is a phone on its side, or a small one with its keyboard up. A big
- * one with its keyboard up is short too, but still upright, and has the rows.
+ * Should a page's header make room for the terminal under it?
+ *
+ * Where the window is short and wider than tall: a phone on its side, or a small
+ * one with its keyboard up. A big one with its keyboard up is short too, but
+ * still upright, and has the rows.
+ *
+ * And only while the terminal has the focus. The keyboard comes up for a field in
+ * the header as well, the session's name for one. Asked of the terminal and not
+ * of the header, whose fields go away while they are focused, which no event
+ * tells.
  */
-export function useCramped(): boolean {
+export function useTerminalNeedsRoom(): boolean {
   const short = useIsShort();
   const landscape = useMedia('(orientation: landscape)');
-  return short && landscape;
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    const update = () => setFocused(!!document.activeElement?.closest('[data-terminal]'));
+    // As in [useIsTyping]: read once the next element has the focus.
+    const onOut = () => requestAnimationFrame(update);
+    document.addEventListener('focusin', update);
+    document.addEventListener('focusout', onOut);
+    update();
+    return () => {
+      document.removeEventListener('focusin', update);
+      document.removeEventListener('focusout', onOut);
+    };
+  }, []);
+  return short && landscape && focused;
 }
 
 /**
