@@ -156,7 +156,7 @@ export function TerminalFooter({
   if (!full) {
     return (
       <div className={`${footerStripClass} border-t border-[var(--border)]`}>
-        <button type="button" onPointerDown={pressFeedback} onClick={onOpen} className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center text-left">
+        <button type="button" onPointerDown={pressFeedback} onClick={onOpen} className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center rounded-lg text-left">
           {status}
         </button>
         {restart}

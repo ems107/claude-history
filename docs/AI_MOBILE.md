@@ -169,6 +169,8 @@ The shared recipes in `components/controlClass.ts` carry their own `max-md:` siz
 
 Measure the target, not the box around it. A control can obey this on the outside and break it where the finger lands — `segmentedClass` did, until it lost its border.
 
+**The press is drawn by us and not by the browser** (`styles.css`). `-webkit-tap-highlight-color` paints a rectangle whatever the corners of what was pressed, so it is transparent, and `:active` lays the same tint over the control's own background, corners included. Only on the innermost control: a press on a button is not a press on the row it is in.
+
 ## The composer and the terminal
 
 - **The keyboard is asked not to suggest, and that is all it is.** A terminal is not prose, so `spellcheck` and `autocomplete` go off beside the `autocorrect`/`autocapitalize` xterm sets itself, and where a keyboard honours that the suggestion strip goes away. Samsung's does not, and [no longer has to](#samsung-keyboard-and-what-its-prediction-broke).

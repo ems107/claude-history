@@ -438,16 +438,20 @@ html {
     overscroll-behavior: none;
   }
 
-  /* Something happened where the finger went down. The app draws its own hover
-     and active states, but none of them fire before the tap is resolved, and a
-     360 px screen full of small controls needs the acknowledgement more than a
-     desktop does. */
-  button,
-  a,
-  [role='button'],
-  summary,
-  label {
-    -webkit-tap-highlight-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  /* Something happened where the finger went down: a 360 px screen full of small
+     controls needs the acknowledgement more than a desktop does. Ours and not the
+     browser's, which is a rectangle whatever the corners of what was pressed. An
+     image and not a colour, so that it is laid over the background there is.
+     Only on the innermost: a press on a button is a press on the row it is in. */
+  :is(button, a, [role='button'], summary, label) {
+    -webkit-tap-highlight-color: transparent;
+  }
+  :is(button, a, [role='button'], summary, label):active:not(
+      :disabled,
+      :has(:is(button, a, [role='button'], summary, label):active)
+    ) {
+    --press: color-mix(in srgb, var(--accent) 22%, transparent);
+    background-image: linear-gradient(var(--press), var(--press));
   }
 
   /* The one thing that makes a conversation scroll sideways at 360px: a string
