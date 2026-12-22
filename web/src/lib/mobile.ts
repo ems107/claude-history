@@ -140,8 +140,14 @@ function readKeyboard(): typeof seen {
 }
 
 if (typeof document !== 'undefined') {
-  // Only an on-screen keyboard gets this far: xterm cancels the keys of a real one.
-  document.addEventListener('beforeinput', () => (seen.putAway = false), true);
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      // 229 is what an on-screen keyboard's keys come as, and a real one's never.
+      if (e.keyCode === 229) seen.putAway = false;
+    },
+    true,
+  );
 }
 
 /** Longer than Android takes to answer a tap that has ended. */
