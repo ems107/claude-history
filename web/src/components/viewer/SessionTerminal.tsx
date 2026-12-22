@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SessionDetailResponse } from '@claude-history/shared';
 import { api } from '../../api/client.ts';
 import { busyFromLive, cacheClockOf, CloseSessionDialog, closingNeedsAsking } from './CloseSessionDialog.tsx';
@@ -108,6 +108,7 @@ export function SessionTerminal({
 }) {
   const queryClient = useQueryClient();
   const status = useQuery({ queryKey: ['terminal', sessionId], queryFn: () => api.terminalStatus(sessionId) });
+  const open = status.data?.open ?? false;
   const [height, setHeight] = useState(readHeight);
   /**
    * A phone, where the panel is the window and the keys a terminal needs are
@@ -145,10 +146,21 @@ export function SessionTerminal({
    * fresh mount, and a window made narrow with the panel open — left the phone
    * in a state it does not have.
    *
-   * Never while collapsed: a `fixed inset-0` box with a hidden host is a blank
-   * screen.
+   * Never while collapsed, where the host is hidden and the box would be a blank
+   * screen, nor with no terminal: Back would have an invisible layer to close.
    */
-  const fullNow = !minimised && (mobile || full);
+  const fullNow = open && !minimised && (mobile || full);
+  /**
+   * A phone on its side is wide enough to be a desktop, and turning it is not
+   * asking for a smaller terminal: one that filled the window goes on filling it.
+   * One that was a panel before the window was made narrow is a panel again.
+   */
+  const before = useRef({ mobile, panel: false });
+  useLayoutEffect(() => {
+    if (before.current.mobile === mobile) return;
+    if (!mobile && !minimised && !before.current.panel) setFull(true);
+    before.current = { mobile, panel: mobile && !minimised && !full };
+  }, [mobile, minimised, full]);
 
   // A terminal filling a phone's screen is the top layer of the page, so Back
   // has to mean "out of this" before it means "out of the session" — otherwise
@@ -199,7 +211,6 @@ export function SessionTerminal({
 
   const rootRef = useRef<HTMLDivElement | null>(null);
 
-  const open = status.data?.open ?? false;
   const running = status.data?.running ?? false;
   const blocked = status.data?.blockedReason ?? null;
   /** Null when the shield can be pressed; `blocked` is part of it. */

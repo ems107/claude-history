@@ -352,7 +352,7 @@ export function useIsTyping(): boolean {
  * Module scope rather than a context: there is one history object, so there is
  * one stack, and a provider would only be a way of accidentally having two.
  */
-const sheetStack: Array<{ key: string; dismiss: () => void }> = [];
+const sheetStack: Array<{ key: string; dismiss: () => void; rearm: () => void }> = [];
 
 /**
  * Are we inside the task of a user gesture right now?
@@ -465,17 +465,19 @@ function popTopSheet() {
  *
  * A replace works on the entry we are standing on, and with a layer open that is
  * its marker: the page underneath would survive, and Back would go to it. So the
- * markers come off first, and the replace waits for that to land.
+ * markers come off first, and the replace waits for that to land. A layer of the
+ * app's own outlives the page, and gets another marker on the next gesture.
  */
 export function replaceUnderSheets(replace: () => void): void {
-  const markers = sheetStack.splice(0).length;
-  if (markers === 0) {
+  const layers = sheetStack.splice(0);
+  if (layers.length === 0) {
     replace();
     return;
   }
+  for (const layer of layers) layer.rearm();
   selfPops++;
   window.addEventListener('popstate', replace, { once: true });
-  window.history.go(-markers);
+  window.history.go(-layers.length);
 }
 
 export function useBackDismiss(active: boolean, onDismiss: () => void): void {
@@ -494,7 +496,14 @@ export function useBackDismiss(active: boolean, onDismiss: () => void): void {
   useLayoutEffect(() => {
     if (!mobile || !active) return;
     const key = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-    const entry = { key, dismiss: () => latest.current() };
+    const entry = {
+      key,
+      dismiss: () => latest.current(),
+      rearm: () => {
+        pushed = false;
+        waitForGesture();
+      },
+    };
     let pushed = false;
 
     const push = () => {
@@ -517,12 +526,12 @@ export function useBackDismiss(active: boolean, onDismiss: () => void): void {
       document.removeEventListener('click', onGesture, true);
       document.removeEventListener('keyup', onGesture, true);
     };
-    if (gestureDepth > 0) {
-      push();
-    } else {
+    const waitForGesture = () => {
       document.addEventListener('click', onGesture, true);
       document.addEventListener('keyup', onGesture, true);
-    }
+    };
+    if (gestureDepth > 0) push();
+    else waitForGesture();
 
     return () => {
       stopWaiting();

@@ -225,8 +225,20 @@ export function SessionViewPage() {
    * typed into. The panel below is a fresh mount of that same terminal, so the
    * focus has to be given back to it — nothing else on this page asks for it,
    * and a session opened to be read never does.
+   *
+   * **Once.** The router keeps the state with the entry, so coming back to this
+   * session, or reloading it, would hand it over again and open a terminal that
+   * had been put away.
    */
-  const handedOver = (useLocation().state as { focusTerminal?: boolean } | null)?.focusTerminal === true;
+  const { state: arrival } = useLocation();
+  const [handedOverId] = useState(() =>
+    (arrival as { focusTerminal?: boolean } | null)?.focusTerminal === true ? id : null,
+  );
+  const handedOver = handedOverId === id;
+  useEffect(() => {
+    const entry = window.history.state as { usr?: { focusTerminal?: boolean } } | null;
+    if (entry?.usr?.focusTerminal) window.history.replaceState({ ...entry, usr: null }, '');
+  }, []);
   /**
    * A terminal has filled the window.
    *
