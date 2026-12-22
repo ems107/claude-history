@@ -460,6 +460,24 @@ function popTopSheet() {
   }
 }
 
+/**
+ * Replace the PAGE, with a layer open over it.
+ *
+ * A replace works on the entry we are standing on, and with a layer open that is
+ * its marker: the page underneath would survive, and Back would go to it. So the
+ * markers come off first, and the replace waits for that to land.
+ */
+export function replaceUnderSheets(replace: () => void): void {
+  const markers = sheetStack.splice(0).length;
+  if (markers === 0) {
+    replace();
+    return;
+  }
+  selfPops++;
+  window.addEventListener('popstate', replace, { once: true });
+  window.history.go(-markers);
+}
+
 export function useBackDismiss(active: boolean, onDismiss: () => void): void {
   const mobile = useIsMobile();
   const latest = useRef(onDismiss);

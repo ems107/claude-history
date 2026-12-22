@@ -11,6 +11,7 @@ import { PendingTurn } from '../components/viewer/PendingTurn.tsx';
 import { ViewMenu } from '../components/viewer/ViewMenu.tsx';
 import { WorkingIndicator } from '../components/viewer/WorkingIndicator.tsx';
 import { listUrl } from '../lib/listState.ts';
+import { replaceUnderSheets } from '../lib/mobile.ts';
 import { sortProjectsByName } from '../lib/projects.ts';
 import { useViewPrefs, WIDTH_FULL, ZOOM_DEFAULT } from '../lib/viewPrefs.ts';
 
@@ -317,14 +318,19 @@ export function NewSessionPage() {
   });
 
   const bornId = born.data?.summary.id;
+  const handedOver = useRef(false);
   useEffect(() => {
+    if (!bornId || handedOver.current) return;
+    handedOver.current = true;
     // `replace`, so Back goes where the user came from rather than to a picker
     // for a session that has already started.
     //
     // `focusTerminal` is the one thing the viewer cannot work out for itself:
     // the terminal it draws is a fresh mount of the one being typed into here,
     // and without this the keystroke after the first prompt would go nowhere.
-    if (bornId) navigate(`/session/${bornId}`, { replace: true, state: { focusTerminal: terminalStarted } });
+    replaceUnderSheets(
+      () => void navigate(`/session/${bornId}`, { replace: true, state: { focusTerminal: terminalStarted } }),
+    );
   }, [bornId, navigate, terminalStarted]);
 
   /**

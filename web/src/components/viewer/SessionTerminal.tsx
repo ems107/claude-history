@@ -114,16 +114,7 @@ export function SessionTerminal({
    * not on the keyboard.
    */
   const mobile = useIsMobile();
-  // The same answer, readable from callbacks that must not be rebuilt when it
-  // changes — `expand` is a `useCallback` the title bar holds, and the start
-  // mutation's `onSuccess` is built once.
-  const mobileRef = useRef(mobile);
-  mobileRef.current = mobile;
-  // Full screen from the start on a phone: 380px of panel inside a 620px window
-  // under a header and a chip strip is about eight rows, and a CLI that draws
-  // boxes needs more than that to be read at all. Read from the query rather
-  // than from `mobile` because this is an initial value and the hook has not
-  // answered on the first render.
+  /** Asked to fill the window, on a desktop: a phone has no say in it ([fullNow]). */
   const [full, setFull] = useState(false);
   /** The paste box is open. See [PasteBox] for why one is needed at all. */
   const [pasting, setPasting] = useState(false);
@@ -145,15 +136,19 @@ export function SessionTerminal({
    */
   const [minimised, setMinimised] = useState(!(autoStart || autoFocus));
   /**
-   * Filling the window, and actually doing it.
+   * Is it filling the window?
    *
-   * On a phone `full` starts true, before the panel has been opened — and a
-   * `fixed inset-0` box whose xterm host is `hidden` is a blank screen, which is
-   * the exact trap the class comment further down warns about. So the two are
-   * kept apart: `full` is the intent and survives the panel being put away,
-   * `fullNow` is what is drawn.
+   * **On a phone, open and full are one fact**, so it is worked out here and
+   * never stored: 380px of panel under two headers is about eight rows, which is
+   * not a terminal. Stored, every way of ending up open had to remember to set
+   * it as well, and the two that did not — the handover from `/new`, which is a
+   * fresh mount, and a window made narrow with the panel open — left the phone
+   * in a state it does not have.
+   *
+   * Never while collapsed: a `fixed inset-0` box with a hidden host is a blank
+   * screen.
    */
-  const fullNow = full && !minimised;
+  const fullNow = !minimised && (mobile || full);
 
   // A terminal filling a phone's screen is the top layer of the page, so Back
   // has to mean "out of this" before it means "out of the session" — otherwise
@@ -226,7 +221,7 @@ export function SessionTerminal({
 
   // `minimised` among them: coming back from a hidden host means xterm has been
   // measuring a box of zero, and nothing else would tell it otherwise.
-  useEffect(refit, [height, full, minimised, refit]);
+  useEffect(refit, [height, fullNow, minimised, refit]);
   /**
    * The cursor lands in the terminal only once it has been MEASURED.
    *
@@ -235,7 +230,7 @@ export function SessionTerminal({
    * until `fit()` has had a look, and a CLI told its real size a moment after
    * being typed into repaints over what was typed.
    *
-   * `full` is in here with the other two because filling the window is one of
+   * `fullNow` is in here with the other two because filling the window is one of
    * the three ways a terminal becomes the thing you are using, and it is the one
    * that changes neither of them: going full screen from an already open panel
    * moves nothing else this effect could watch.
@@ -246,7 +241,7 @@ export function SessionTerminal({
     if (!term) return;
     focusOnOpen.current = false;
     term.focus();
-  }, [minimised, open, full]);
+  }, [minimised, open, fullNow]);
 
   /**
    * Open it, which is the only thing the title bar does now.
@@ -258,13 +253,6 @@ export function SessionTerminal({
    */
   const expand = useCallback(() => {
     setMinimised(false);
-    // Full screen is what "open" means on a phone. 380px of panel inside a
-    // 620px window, under a header and a chip strip, is about eight rows — and
-    // a CLI that draws boxes cannot be read in eight. Set HERE rather than as
-    // an initial state, so it lands on the tap that opened the panel: that is
-    // what lets `useBackDismiss` push a history entry Android's Back will
-    // honour, and what keeps the title bar's own ⤢/⤡ telling the truth.
-    if (mobileRef.current) setFull(true);
     // Either there is an xterm to focus — the ordinary case, since the panel is
     // open — or the effect that builds one takes the focus when it does.
     focusOnOpen.current = true;
@@ -465,8 +453,6 @@ export function SessionTerminal({
       // explain. Pressing the button is the same statement `/new` makes by
       // existing, so it gets the same answer — open, with the cursor in it.
       setMinimised(false);
-      // And on a phone, filling the window. See `expand`.
-      if (mobileRef.current) setFull(true);
       // Either the xterm is there already — "start again" on a panel keeping a
       // dead process's screen — or it is about to be built, and the effect that
       // builds it takes the focus then.
@@ -657,15 +643,10 @@ export function SessionTerminal({
     // screen is the way back to the bar, and the way out of the terminal is the
     // × on that bar. The desktop keeps its third state and its own rule: full
     // screen puts back whatever opening it interrupted.
-    if (mobileRef.current) {
-      collapsedBeforeFull.current = false;
-      setMinimised(true);
-      return;
-    }
-    if (!collapsedBeforeFull.current) return;
+    if (!mobile && !collapsedBeforeFull.current) return;
     collapsedBeforeFull.current = false;
     setMinimised(true);
-  }, []);
+  }, [mobile]);
   // What Android's Back calls. See the registration far above.
   leaveFullRef.current = leaveFull;
 
@@ -772,7 +753,7 @@ export function SessionTerminal({
           {/* Only on an OPEN panel, and never in full screen: the pin answers
               the focus rule, and neither a title bar nor a window-filling
               terminal is subject to it. */}
-          {!full && !minimised && (
+          {!fullNow && !minimised && (
             <button
               type="button"
               aria-pressed={pinned}
@@ -818,13 +799,13 @@ export function SessionTerminal({
             type="button"
             // Opens the panel on the way in, puts it back on the way out, and
             // takes the focus into the terminal ([enterFull]).
-            onClick={full ? leaveFull : enterFull}
+            onClick={fullNow ? leaveFull : enterFull}
             // It never says "close": one word for two different things is how a
             // button that gives the conversation back gets read as the one that
             // ends a CLI mid-turn. On a phone it says *minimise*, because that
             // is what it now does — there is no inline state to return to.
             title={
-              full
+              fullNow
                 ? mobile
                   ? 'Put it away — the terminal keeps running, and × is what closes it'
                   : 'Leave full screen — the terminal is not closed'
@@ -832,10 +813,10 @@ export function SessionTerminal({
             }
             className={`rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--text)] ${
               // Redundant on a phone while it is a bar: the bar IS the way in.
-              !full && mobile ? 'hidden' : ''
+              !fullNow && mobile ? 'hidden' : ''
             }`}
           >
-            {full ? (mobile ? '▾ minimise' : '⤡ exit full screen') : '⤢ full screen'}
+            {fullNow ? (mobile ? '▾ minimise' : '⤡ exit full screen') : '⤢ full screen'}
           </button>
           {/* Not offered while the panel is filling the window. Ending the CLI
               is not a way out of a view, and the only × on a screen with nothing
@@ -843,7 +824,7 @@ export function SessionTerminal({
               button that used to say *close* about something else entirely. Come
               back first; it is one click either way, and only one of them is
               irreversible. */}
-          {!full && (
+          {!fullNow && (
             <button
               type="button"
               onClick={() => {
@@ -936,7 +917,7 @@ export function SessionTerminal({
       />
       {open && (
         <>
-          {full || minimised ? null : (
+          {fullNow || minimised ? null : (
             // The grab area straddles the panel's top edge instead of floating
             // above it: 8 px tall with a negative margin of half that, so the
             // hairline sits exactly ON the border and there is something to
@@ -980,7 +961,7 @@ export function SessionTerminal({
             // reserving the pill's width just makes the panel narrower than the
             // conversation above it for no reason anyone can see. The pill moves
             // up instead; the page does it, from the height reported above.
-            style={full || minimised ? undefined : { height }}
+            style={fullNow || minimised ? undefined : { height }}
           >
             {screen}
           </div>
