@@ -739,7 +739,7 @@ Then in the viewer, on that same session: the row leads with `HH:mm:ss` (the cal
 | An output style | `739150df` |
 | The heaviest transcript (184 MB) | `b2bb3918` |
 
-- **The whole corpus first, without a browser**: run `loadedContext` over every transcript. No error, every offered skill with an origin, and every nested file with a `trigger`. The 184 MB one took 1.0 s.
+- **The whole corpus first, without a browser**: run `loadedContext` over every transcript. No error, every offered skill with an origin, and every nested file with a `trigger`. The 184 MB one took half a second.
 - **`GET /api/sessions/:id/loaded`** answers 400 to a malformed id, 404 to an unknown one and 403 under `Sec-Fetch-Site: cross-site`.
 - **`2979e99c` proves the patch rule**: `Git\CLAUDE.local.md` and the project's `CLAUDE.md` must both still be there, though later lines name only one of them. A single file at the top means `changed: true` was read as the whole list.
 - **"Unknown" is not "none"**: `9ef9f798` says Claude Code did not write it down before 2.1.263, `66fa6ae6` that nothing was loaded. `edacebe6` must say it too, above the nested files it does have.

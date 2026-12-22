@@ -626,10 +626,10 @@ export interface McpLogsResponse {
 // ---- What the session was given to work with ----
 
 /**
- * Where an offered thing went when it stopped being offered: null while it still
- * was, at the last word the transcript has. "Withdrawn" and never "deleted",
- * for the reason the MCP tools use that word — the file says it is not in the
- * list any more, not why.
+ * When something stopped being offered, or null while it still was at the last
+ * word the transcript has. "Withdrawn" and never "deleted", for the reason the
+ * MCP tools use that word: the transcript says it is not on the list any more,
+ * not why.
  */
 type Withdrawn = string | null;
 

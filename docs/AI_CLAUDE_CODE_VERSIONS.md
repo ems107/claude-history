@@ -302,7 +302,7 @@ Every `pending` item, and every `implement` whose commit is not linked yet, grou
 - **[implement · idea]** **Say where a transcript has a hole.** "Added a line when a resumed session's earlier messages can't be loaded". The viewer draws a tree that reaches a parent missing from the file without a word: 3 sessions here. It would mark the place, and count the lines that did not parse ([2.1.332](#21332)).
 - **[implement · idea]** *(corpus)* `system.failedHookErrorIndexes` (on `stop_hook_summary`). Part of [2.1.326](#21326)'s hooks panel.
 - **[implement · idea]** "Fixed a finished subagent resuming on the model and effort of a sibling". This extends [2.1.292](#21292): each agent's model and effort as its own lines record them. One agent here ran on two models (`agent-a42b1126`).
-- **[implement · reads]** *(corpus)* `attachment:output_style`, `output_style_instructions`: part of [what a session was given](AI_TRANSCRIPTS.md#what-a-session-was-given).
+- **[implement · reads]** *(corpus)* `attachment:output_style`: part of [what a session was given](AI_TRANSCRIPTS.md#what-a-session-was-given). **[tolerate · reads]** `output_style_instructions`: `01367eea` opens and draws.
 - *Not applicable:* a nested agent's notice reaching the main transcript outside auto mode (none here); `/status` listing broken files.
 
 ## 2.1.326

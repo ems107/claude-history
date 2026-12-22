@@ -398,8 +398,8 @@ function weigh<T extends { withdrawn: string | null }>(items: T[], textOf: (item
  * servers had to say.
  *
  * `/memory` and `/skills` in a terminal describe the machine NOW. This is what
- * the session itself was told, off its own transcript — see AI_VIEWER.md, "What
- * the session was given".
+ * the session itself was told, off its own transcript — see AI_VIEWER.md, "The
+ * Loaded panel is what Claude was told, not what is installed".
  */
 export function LoadedPanel({ sessionId, projectPath }: { sessionId: string; projectPath: string }) {
   // Under the session's own key, so whatever refreshes the conversation refreshes this.
