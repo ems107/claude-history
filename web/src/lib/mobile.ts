@@ -95,15 +95,35 @@ export function useTerminalNeedsRoom(): boolean {
   return short && landscape && focused;
 }
 
+/** The tallest this window has been at each width: how high it is with no keyboard. */
+const tallest = new Map<number, number>();
+/** More than the browser's own bar, which comes and goes, and less than any keyboard. */
+const KEYBOARD_PX = 120;
+function keyboardTookRoom(): boolean {
+  const { innerWidth: width, innerHeight: height } = window;
+  const before = Math.max(tallest.get(width) ?? 0, height);
+  tallest.set(width, before);
+  return before - height > KEYBOARD_PX;
+}
+
 /**
- * Is a phone's keyboard up for the terminal? As near as it can be told: the
- * window is short and the terminal has the focus. Nothing measures the keyboard
- * itself ([useIsTyping]).
+ * Is a phone's keyboard up for the terminal, on a window it leaves short?
+ *
+ * Read off the window having got shorter, because the focus does not tell:
+ * Android's Back puts the keyboard away and leaves the focus where it was.
  */
 export function useTerminalKeyboard(): boolean {
   const short = useIsShort();
+  const touch = useMedia('(pointer: coarse)');
   const focused = useTerminalFocused();
-  return short && focused;
+  const [up, setUp] = useState(keyboardTookRoom);
+  useEffect(() => {
+    const update = () => setUp(keyboardTookRoom());
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+  return touch && short && focused && up;
 }
 
 /**

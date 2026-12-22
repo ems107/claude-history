@@ -181,3 +181,42 @@ export function EnterIcon({ className = 'h-3.5 w-3.5' }: { className?: string } 
     </svg>
   );
 }
+
+/** Up. The other three are this one turned, so that a pad of arrows is one drawing. */
+export function ArrowIcon({ className = 'h-3.5 w-3.5' }: { className?: string } = {}) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M8 13V3" />
+      <path d="M3.75 7.25 8 3l4.25 4.25" />
+    </svg>
+  );
+}
+
+/** A command prompt: what is behind it is a terminal. */
+export function PromptIcon({ className = 'h-3.5 w-3.5' }: { className?: string } = {}) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M3 4.5 6.5 8 3 11.5" />
+      <path d="M8.5 12H13" />
+    </svg>
+  );
+}
+
+/** Administrator rights. */
+export function ShieldIcon({ className = 'h-3.5 w-3.5' }: { className?: string } = {}) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M8 1.75 3 3.5v4c0 3.2 2.1 5.6 5 6.75 2.9-1.15 5-3.55 5-6.75v-4z" />
+    </svg>
+  );
+}
+
+/** A clipboard, for a paste. */
+export function PasteIcon({ className = 'h-3.5 w-3.5' }: { className?: string } = {}) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M5.5 3H4a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V4a1 1 0 0 0-1-1h-1.5" />
+      <path d="M6 1.75h4v2.5H6z" />
+    </svg>
+  );
+}

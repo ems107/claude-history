@@ -514,6 +514,10 @@ export function SessionTerminal({
     onSuccess: () => {
       setError(null);
       termRef.current?.clear();
+      // The next one is somebody else's to open: another browser can start it.
+      setMinimised(true);
+      setFull(false);
+      setBackToBar(false);
       void queryClient.invalidateQueries({ queryKey: ['terminal', sessionId] });
       void queryClient.invalidateQueries({ queryKey: ['sessions'] });
     },
@@ -911,7 +915,6 @@ export function SessionTerminal({
           startedAt={status.data?.startedAt ?? null}
           live={live}
           fontSize={fontSize}
-          onZoom={zoomBy}
           onOpen={expand}
           onHide={leaveFull}
           onClose={askToClose}

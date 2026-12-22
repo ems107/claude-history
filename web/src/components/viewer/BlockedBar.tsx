@@ -36,7 +36,7 @@ export function BlockedBar({
     <div
       className={
         strip
-          ? `${footerStripClass} text-xs leading-relaxed text-amber-200/90`
+          ? `${footerStripClass} border-t border-[var(--border)] text-xs leading-relaxed text-amber-200/90`
           : 'flex items-start gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-200/90'
       }
       style={

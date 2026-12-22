@@ -3,9 +3,10 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TerminalServerMessage } from '@claude-history/shared';
-import { EnterIcon } from '../icons.tsx';
+import { ArrowIcon, EnterIcon, PasteIcon } from '../icons.tsx';
+import { mainButton, quietButton } from './TerminalFooter.tsx';
 import { ACCENT_EVENT } from '../../lib/appIdentity.ts';
 import { bindSoftKeyboard, type SoftKeyboard } from '../../lib/softKeyboard.ts';
 import { getTerminalFontSize, stepTerminalFontSize, useTerminalFontSize } from '../../lib/terminalPrefs.ts';
@@ -62,7 +63,7 @@ function themeFrom(el: HTMLElement): Record<string, string> {
  * same gesture, every time.
  */
 interface Key {
-  label: string;
+  label: ReactNode;
   data: string;
   title: string;
 }
@@ -71,10 +72,10 @@ const ESC: Key = { label: 'Esc', data: '\u001b', title: 'Escape' };
 const TAB: Key = { label: 'Tab', data: '\t', title: 'Tab — completion, and Shift+Tab cycles the CLI’s modes' };
 /** The one that sends: the keyboard's own breaks the line where this is drawn. */
 const ENTER: Key = { label: 'Enter', data: '\r', title: 'Enter — sends the prompt, or confirms a menu' };
-const UP: Key = { label: '↑', data: '\u001b[A', title: 'Up — the previous command' };
-const DOWN: Key = { label: '↓', data: '\u001b[B', title: 'Down' };
-const LEFT: Key = { label: '←', data: '\u001b[D', title: 'Left' };
-const RIGHT: Key = { label: '→', data: '\u001b[C', title: 'Right' };
+const UP: Key = { label: <ArrowIcon className="size-[18px]" />, data: '\u001b[A', title: 'Up — the previous command' };
+const DOWN: Key = { label: <ArrowIcon className="size-[18px] rotate-180" />, data: '\u001b[B', title: 'Down' };
+const LEFT: Key = { label: <ArrowIcon className="size-[18px] -rotate-90" />, data: '\u001b[D', title: 'Left' };
+const RIGHT: Key = { label: <ArrowIcon className="size-[18px] rotate-90" />, data: '\u001b[C', title: 'Right' };
 const INTERRUPT: Key = { label: '^C', data: '\u0003', title: 'Ctrl+C — interrupt' };
 const PIPE: Key = { label: '|', data: '|', title: 'Pipe' };
 const TILDE: Key = { label: '~', data: '~', title: 'Tilde' };
@@ -214,20 +215,20 @@ function applyMods(data: string, mods: Mods, shiftEnter: string | null): string 
 export function PasteBox({ onSend, onCancel }: { onSend: (text: string) => void; onCancel: () => void }) {
   const [text, setText] = useState('');
   return (
-    <div className="flex shrink-0 flex-col gap-2 border-t border-[var(--accent-dim)] bg-[var(--bg-raised)] p-2">
+    <div className="flex shrink-0 flex-col gap-2 border-t border-[var(--border)] bg-[var(--bg-raised)] p-2">
       <textarea
         autoFocus
         value={text}
         onChange={(e) => setText(e.target.value)}
         rows={2}
         placeholder="Long-press here and choose Paste, then Send"
-        className="w-full resize-none rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 font-mono text-sm text-[var(--text)] outline-none placeholder:text-[var(--text-dim)] focus:border-[var(--accent-dim)]"
+        className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 font-mono text-sm text-[var(--text)] outline-none placeholder:text-[var(--text-dim)] focus:border-[var(--accent-dim)]"
       />
       <div className="flex items-center gap-2">
         <button
           type="button"
           onClick={onCancel}
-          className="min-h-10 flex-1 rounded border border-[var(--border)] px-3 text-sm text-[var(--text-dim)]"
+          className={`${quietButton} flex-1`}
         >
           Cancel
         </button>
@@ -235,7 +236,7 @@ export function PasteBox({ onSend, onCancel }: { onSend: (text: string) => void;
           type="button"
           disabled={text === ''}
           onClick={() => onSend(text)}
-          className="min-h-10 flex-1 rounded border border-[var(--accent-dim)] px-3 text-sm text-[var(--accent)] disabled:opacity-40"
+          className={`${mainButton} flex-1`}
         >
           Send to the terminal
         </button>
@@ -248,46 +249,67 @@ export function PasteBox({ onSend, onCancel }: { onSend: (text: string) => void;
 const REPEAT_AFTER_MS = 400;
 const REPEAT_EVERY_MS = 60;
 
+/** What a key looks like: what it types, what it does, or the one that sends. */
+type Tone = 'types' | 'does' | 'sends';
+const TONE: Record<Tone, string> = {
+  types: 'bg-[var(--border)] text-[17px] text-[var(--text)]',
+  does: 'bg-[var(--bg-hover)] text-xs text-[var(--text)]/80',
+  sends: 'bg-[var(--accent)] text-[11px] text-[var(--accent-ink)]',
+};
+
 /**
  * One key on the accessory bar.
  *
  * **It fires on the way UP**, with the finger still on it, so a press that lands
  * on the wrong key can be slid off it. `preventDefault` goes on the way down: it
  * stops the press taking the focus off the terminal, which on Android closes the
- * keyboard. A key that `repeats` goes on firing while it is held, as an arrow
- * does on any keyboard.
+ * keyboard. Not a `click`, which a slow press on Android does not end in. A key
+ * that `repeats` goes on firing while it is held, as an arrow does on any
+ * keyboard.
  */
 function TerminalKey({
-  label,
+  children,
   title,
-  active,
-  repeats,
+  tone = 'does',
+  active = false,
+  repeats = false,
+  className = 'h-10',
   onPress,
 }: {
-  label: string;
+  children: ReactNode;
   title: string;
+  tone?: Tone;
+  /** A modifier that is held for the next key. */
   active?: boolean;
   repeats?: boolean;
+  className?: string;
   onPress: () => void;
 }) {
   const press = useRef<{ id: number; timer?: number; repeated: boolean } | null>(null);
-  // The finger stays down while the press is redrawn, an armed modifier say.
+  const [pressed, setPressed] = useState(false);
   const latest = useRef(onPress);
   latest.current = onPress;
   const end = () => {
     window.clearTimeout(press.current?.timer);
     press.current = null;
+    setPressed(false);
   };
-  useEffect(() => end, []);
+  useEffect(() => () => window.clearTimeout(press.current?.timer), []);
   return (
     <button
       type="button"
       title={title}
+      aria-label={title}
+      aria-pressed={active || undefined}
       onPointerDown={(e) => {
         e.preventDefault();
+        if (e.button !== 0) return;
         end();
-        const mine = { id: e.pointerId, repeated: false } as NonNullable<typeof press.current>;
+        // A mouse let go of outside the key would never be heard otherwise.
+        e.currentTarget.setPointerCapture(e.pointerId);
+        const mine: NonNullable<typeof press.current> = { id: e.pointerId, repeated: false };
         press.current = mine;
+        setPressed(true);
         if (!repeats) return;
         const again = () => {
           mine.repeated = true;
@@ -296,26 +318,25 @@ function TerminalKey({
         };
         mine.timer = window.setTimeout(again, REPEAT_AFTER_MS);
       }}
+      onPointerMove={(e) => {
+        if (press.current?.id !== e.pointerId) return;
+        const box = e.currentTarget.getBoundingClientRect();
+        if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) end();
+      }}
       onPointerUp={(e) => {
         const mine = press.current;
         end();
-        if (!mine || mine.id !== e.pointerId || mine.repeated) return;
-        const box = e.currentTarget.getBoundingClientRect();
-        const on = e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom;
-        if (on) onPress();
+        if (mine?.id === e.pointerId && !mine.repeated) onPress();
       }}
       onPointerCancel={end}
+      // Without the capture the release may never be heard, and it would repeat for ever.
+      onLostPointerCapture={end}
       onContextMenu={(e) => e.preventDefault()}
-      className={`flex h-10 min-w-0 items-center justify-center rounded border select-none active:bg-[var(--bg-hover)] active:text-[var(--text)] ${
-        // A glyph is read by its shape, a word has to fit in a seventh of the row.
-        label.length <= 2 ? 'font-mono text-base' : 'text-xs'
-      } ${
-        active
-          ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'
-          : 'border-[var(--border)] text-[var(--text-dim)]'
-      }`}
+      className={`flex min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg font-medium shadow-[0_1px_0_rgb(0_0_0/0.4)] select-none ${
+        active ? 'bg-[var(--accent)]/25 text-xs text-[var(--accent)]' : TONE[tone]
+      } ${pressed ? 'translate-y-px shadow-none brightness-125' : ''} ${className}`}
     >
-      {label}
+      {children}
     </button>
   );
 }
@@ -341,45 +362,48 @@ export function TerminalKeys({
   onMod: (mod: Mod) => void;
   onPaste: () => void;
 }) {
-  const key = (k: Key, repeats = false) => (
-    <TerminalKey label={k.label} title={k.title} repeats={repeats} onPress={() => onKey(k.data)} />
+  const key = (k: Key, tone: Tone = 'does') => (
+    <TerminalKey title={k.title} tone={tone} onPress={() => onKey(k.data)}>
+      {k.label}
+    </TerminalKey>
+  );
+  const arrow = (k: Key) => (
+    <TerminalKey title={k.title} tone="types" repeats onPress={() => onKey(k.data)}>
+      {k.label}
+    </TerminalKey>
   );
   const mod = (m: Mod, label: string) => (
-    <TerminalKey label={label} title={MOD_TITLE[m]} active={mods[m]} onPress={() => onMod(m)} />
+    <TerminalKey title={MOD_TITLE[m]} active={mods[m]} onPress={() => onMod(m)}>
+      {label}
+    </TerminalKey>
   );
   return (
-    <div className="flex shrink-0 touch-none gap-1 border-t border-[var(--border)] bg-[var(--bg-raised)] p-1">
-      <div className="grid min-w-0 flex-1 grid-cols-7 gap-1">
+    <div className="flex shrink-0 touch-none gap-1.5 border-t border-[var(--border)] bg-[var(--bg-raised)] px-2.5 pt-2 pb-1.5">
+      <div className="grid min-w-0 flex-1 grid-cols-7 gap-1.5">
         {key(ESC)}
         {mod('ctrl', 'Ctrl')}
         {mod('alt', 'Alt')}
-        {key(SLASH)}
+        {key(SLASH, 'types')}
+        {key(PIPE, 'types')}
+        {arrow(UP)}
         <TerminalKey
-          label="Paste"
           title="Paste — opens a box to paste into, because a page served over plain HTTP cannot read the clipboard"
           onPress={onPaste}
-        />
-        {key(UP, true)}
-        {key(PIPE)}
+        >
+          <PasteIcon className="size-[18px]" />
+        </TerminalKey>
         {key(TAB)}
         {mod('shift', 'Shift')}
         {key(INTERRUPT)}
-        {key(TILDE)}
-        {key(LEFT, true)}
-        {key(DOWN, true)}
-        {key(RIGHT, true)}
+        {key(TILDE, 'types')}
+        {arrow(LEFT)}
+        {arrow(DOWN)}
+        {arrow(RIGHT)}
       </div>
-      <button
-        type="button"
-        title={ENTER.title}
-        // As the keys: the focus stays in the terminal.
-        onPointerDown={(e) => e.preventDefault()}
-        onClick={() => onKey(ENTER.data)}
-        className="flex w-16 shrink-0 flex-col items-center justify-center gap-1 rounded bg-[var(--accent)] text-xs font-medium text-[var(--accent-ink)] select-none active:brightness-90"
-      >
-        <EnterIcon className="size-5" />
+      <TerminalKey title={ENTER.title} tone="sends" className="w-14 shrink-0" onPress={() => onKey(ENTER.data)}>
+        <EnterIcon className="size-[22px]" />
         {ENTER.label}
-      </button>
+      </TerminalKey>
     </div>
   );
 }

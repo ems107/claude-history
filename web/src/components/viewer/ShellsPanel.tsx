@@ -1,7 +1,7 @@
 import type { ShellInfo } from '@claude-history/shared';
 import { useEffect, useRef, useState } from 'react';
 import type { ShellsState } from '../../api/useShells.ts';
-import { useIsMobile } from '../../lib/mobile.ts';
+import { useIsMobile, useTerminalKeyboard } from '../../lib/mobile.ts';
 import { TERMINAL_FONT_MAX, TERMINAL_FONT_MIN } from '../../lib/terminalPrefs.ts';
 import { actionClass } from '../controlClass.ts';
 import { PasteBox, SHIFT_ENTER_WIN32, TerminalKeys, useGiveWay, useTerminalScreen } from './terminalScreen.tsx';
@@ -23,8 +23,11 @@ export function ShellsPanel({
   yieldTo: string;
 }) {
   const { shells, blockedReason, selected, select, open, opening, close, error, refresh, focusRequest, focusTaken } = state;
+  // On a short window the keyboard leaves room for the shell or for what is
+  // around it, and it is the shell that is being typed into.
+  const typing = useTerminalKeyboard();
   return (
-    <div className="flex h-full flex-col gap-2 p-2">
+    <div className={`flex h-full flex-col gap-2 ${typing ? '[&>*:not([data-terminal])]:hidden' : 'p-2'}`}>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         <button
           type="button"
@@ -147,6 +150,7 @@ function ShellView({
   yieldTo: string;
 }) {
   const mobile = useIsMobile();
+  const typing = useTerminalKeyboard();
   const [asked, setFull] = useState(false);
   /** Filling the page. The panel is all of it on a phone already. */
   const full = asked && !mobile;
@@ -188,7 +192,11 @@ function ShellView({
           : 'flex min-h-40 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg)]'
       }
     >
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-[var(--border)] px-2 py-1 text-[11px] text-[var(--text-dim)]">
+      <div
+        className={`flex shrink-0 items-center gap-1.5 border-b border-[var(--border)] px-2 py-1 text-[11px] text-[var(--text-dim)] ${
+          typing ? 'hidden' : ''
+        }`}
+      >
         {shell.elevated && (
           <span className="shrink-0 rounded bg-amber-500/15 px-1 text-amber-300">🛡 Administrator</span>
         )}
@@ -228,7 +236,7 @@ function ShellView({
         )}
       </div>
       {lineError && <p className="shrink-0 px-2 py-1 text-xs text-red-300">{lineError}</p>}
-      {shell.command !== null && (
+      {shell.command !== null && !typing && (
         <pre className="max-h-24 shrink-0 overflow-auto border-b border-[var(--border)] bg-black/40 px-2 py-1 font-mono text-[11px] whitespace-pre-wrap text-[var(--text-dim)]">
           {shell.command}
         </pre>
