@@ -2,8 +2,12 @@ import type { ShellInfo } from '@claude-history/shared';
 import { useEffect, useRef, useState } from 'react';
 import type { ShellsState } from '../../api/useShells.ts';
 import { useIsMobile, useTerminalKeyboard } from '../../lib/mobile.ts';
-import { stepTerminalFontSize, TERMINAL_FONT_MAX, TERMINAL_FONT_MIN } from '../../lib/terminalPrefs.ts';
+import { pressFeedback } from '../../lib/haptics.ts';
+import { stepTerminalFontSize } from '../../lib/terminalPrefs.ts';
 import { actionClass } from '../controlClass.ts';
+import { MaximiseIcon, RestoreIcon, ShieldIcon } from '../icons.tsx';
+import { BarLabel, barButton, Folder } from './TerminalBar.tsx';
+import { TextSize } from './terminalParts.tsx';
 import { PasteBox, SHIFT_ENTER_WIN32, TerminalKeys, useGiveWay, useTerminalScreen } from './terminalScreen.tsx';
 
 /**
@@ -43,12 +47,13 @@ export function ShellsPanel({
         </button>
         <button
           type="button"
-          className={`${actionClass} text-amber-300`}
+          className={`${actionClass} inline-flex items-center gap-1.5 text-amber-300`}
           disabled={opening || blockedReason !== null}
           onClick={() => open({ elevated: true })}
           title="Open a PowerShell in this session's folder with administrator rights"
         >
-          🛡 New as administrator
+          <ShieldIcon className="size-3.5" />
+          New as administrator
         </button>
         {opening && <span className="text-xs text-[var(--text-dim)]">opening…</span>}
       </div>
@@ -181,12 +186,6 @@ function ShellView({
     if (!mobile) termRef.current?.focus();
     onFocusTaken();
   }, [focusRequest, onFocusTaken, mobile, termRef]);
-  // On a phone the focus is the keyboard, which would take this very row away.
-  const zoom = mobile ? stepTerminalFontSize : zoomBy;
-  const keepFocus = (e: React.MouseEvent) => e.preventDefault();
-  const barButton =
-    'shrink-0 cursor-pointer rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40 max-md:min-h-10 max-md:min-w-10';
-
   return (
     // One element whatever `full` says: xterm is attached to the host inside it,
     // and moving it in the tree would take the terminal's DOM with it.
@@ -199,47 +198,37 @@ function ShellView({
       }
     >
       <div
-        className={`flex shrink-0 items-center gap-1.5 border-b border-[var(--border)] px-2 py-1 text-[11px] text-[var(--text-dim)] ${
+        className={`@container flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--bg-raised)] pr-1 pl-2 text-xs text-[var(--text-dim)] max-md:h-12 ${
           typing ? 'hidden' : ''
         }`}
       >
         {shell.elevated && (
-          <span className="shrink-0 rounded bg-amber-500/15 px-1 text-amber-300">🛡 Administrator</span>
+          <span role="img" aria-label="Administrator" title="Administrator" className="shrink-0 text-amber-300">
+            <ShieldIcon className="size-3.5" />
+          </span>
         )}
         {!shell.running && <span className="shrink-0">exited (code {shell.exit?.code ?? 'killed'})</span>}
-        <span className="truncate-start min-w-0 flex-1 truncate" title={shell.cwd}>
-          {shell.cwd}
-        </span>
-        <button
-          type="button"
-          className={barButton}
-          disabled={fontSize <= TERMINAL_FONT_MIN}
-          onMouseDown={keepFocus}
-          onClick={() => zoom(-1)}
-          title={`Smaller text, in every terminal (now ${String(fontSize)} px)`}
-        >
-          A−
-        </button>
-        <button
-          type="button"
-          className={barButton}
-          disabled={fontSize >= TERMINAL_FONT_MAX}
-          onMouseDown={keepFocus}
-          onClick={() => zoom(1)}
-          title={`Bigger text, in every terminal (now ${String(fontSize)} px)`}
-        >
-          A+
-        </button>
+        <Folder cwd={shell.cwd} />
+        <TextSize
+          fontSize={fontSize}
+          // On a phone the focus is the keyboard, which would take this very row away.
+          onStep={mobile ? stepTerminalFontSize : zoomBy}
+          onPress={pressFeedback}
+          className="flex text-[13px] max-md:text-sm"
+          buttonClass="h-7 w-7 rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--text)] max-md:size-10"
+        />
         {!mobile && (
           <button
             type="button"
             className={barButton}
+            title={full ? 'Back to its panel' : 'Fill the page, up to the rail'}
             onClick={() => {
               setFull((v) => !v);
               termRef.current?.focus();
             }}
           >
-            {full ? '⤡ restore' : '⤢ maximise'}
+            {full ? <RestoreIcon className="size-3.5" /> : <MaximiseIcon className="size-3.5" />}
+            <BarLabel>{full ? 'Restore' : 'Maximise'}</BarLabel>
           </button>
         )}
       </div>

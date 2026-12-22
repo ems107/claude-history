@@ -110,17 +110,32 @@ const seen = { width: 0, height: 0, open: new Map<number, number>() };
  *
  * What that is changes: Android can split the screen. So it is learnt again
  * whenever the keyboard cannot be up, with nothing to type into, and whenever it
- * has just gone, which is the window growing by a keyboard.
+ * has just gone, which is the window growing by a keyboard. Null while it is not
+ * known: a phone turned with its keyboard up.
  */
-function keyboardTookRoom(): boolean {
+function keyboardTookRoom(): boolean | null {
   const { innerWidth: width, innerHeight: height } = window;
   if (width !== seen.width || height !== seen.height) {
     const gone = width === seen.width && height - seen.height > KEYBOARD_PX;
-    if (gone || !inEditable() || height > (seen.open.get(width) ?? 0)) seen.open.set(width, height);
+    if (gone || !inEditable() || height > (seen.open.get(width) ?? Infinity)) seen.open.set(width, height);
     seen.width = width;
     seen.height = height;
   }
-  return (seen.open.get(width) ?? height) - height > KEYBOARD_PX;
+  const open = seen.open.get(width);
+  return open === undefined ? null : open - height > KEYBOARD_PX;
+}
+
+/**
+ * On the way down of a button beside a terminal: leave a phone's keyboard as it is.
+ *
+ * Up, it stays up, which takes the focus not leaving the terminal. Put away, it
+ * stays away, and that takes the opposite: Android leaves the focus in the
+ * terminal, and brings the keyboard back for a tap anywhere while it is there.
+ */
+export function keepKeyboard(e: { preventDefault: () => void }): void {
+  e.preventDefault();
+  if (!window.matchMedia('(pointer: coarse)').matches || keyboardTookRoom() !== false) return;
+  if (inEditable()) (document.activeElement as HTMLElement).blur();
 }
 
 /**
@@ -135,9 +150,9 @@ export function useTerminalKeyboard(which?: string): boolean {
   const short = useIsShort();
   const touch = useMedia('(pointer: coarse)');
   const focused = useTerminalFocused(which);
-  const [up, setUp] = useState(keyboardTookRoom);
+  const [up, setUp] = useState(() => keyboardTookRoom() === true);
   useEffect(() => {
-    const update = () => setUp(keyboardTookRoom());
+    const update = () => setUp(keyboardTookRoom() === true);
     update();
     window.addEventListener('resize', update);
     return () => window.removeEventListener('resize', update);

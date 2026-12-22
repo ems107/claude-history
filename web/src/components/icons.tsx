@@ -220,3 +220,41 @@ export function PasteIcon({ className = 'h-3.5 w-3.5' }: { className?: string } 
     </svg>
   );
 }
+
+/** Two corners pulled apart: fill the page. */
+export function MaximiseIcon({ className = 'h-3.5 w-3.5' }: { className?: string } = {}) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M9.5 2.5h4v4" />
+      <path d="M13.5 2.5 9 7" />
+      <path d="M6.5 13.5h-4v-4" />
+      <path d="M2.5 13.5 7 9" />
+    </svg>
+  );
+}
+
+/** And brought together: back to a panel. */
+export function RestoreIcon({ className = 'h-3.5 w-3.5' }: { className?: string } = {}) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M13 7H9V3" />
+      <path d="M13.5 2.5 9 7" />
+      <path d="M3 9h4v4" />
+      <path d="M2.5 13.5 7 9" />
+    </svg>
+  );
+}
+
+/**
+ * A tack: the wide cap a thumb presses, the body under it, and the needle. Filled
+ * while it holds something open. The silhouette is what has to survive 12 px: a
+ * circle on a stick was the first attempt, and read as a balloon.
+ */
+export function PinIcon({ className = 'h-3.5 w-3.5', filled = false }: { className?: string; filled?: boolean } = {}) {
+  return (
+    <svg {...base} viewBox="0 0 24 24" strokeWidth={2.2} fill={filled ? 'currentColor' : 'none'} className={className}>
+      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+      <path d="M12 17v5" fill="none" />
+    </svg>
+  );
+}

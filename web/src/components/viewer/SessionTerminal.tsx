@@ -9,31 +9,13 @@ import {
   clamp,
   HEIGHT_KEY,
   readHeight,
-  TERMINAL_FONT_DEFAULT,
-  TERMINAL_FONT_MAX,
-  TERMINAL_FONT_MIN,
 } from '../../lib/terminalPrefs.ts';
 import { BlockedBar } from './BlockedBar.tsx';
 import { CloseIcon } from '../icons.tsx';
 import { PILL_CORNER_PX } from './FollowBottom.tsx';
+import { StartTerminalBar, TerminalBar } from './TerminalBar.tsx';
 import { StartTerminalFooter, TerminalFooter } from './TerminalFooter.tsx';
 import { PasteBox, SHIFT_ENTER_KITTY, TerminalKeys, useGiveWay, useTerminalScreen } from './terminalScreen.tsx';
-
-/**
- * A long path with its middle taken out, rather than its end.
- *
- * The cwd of a session started from the app is a temp folder six segments deep,
- * and the only two anybody reads are the first (which drive) and the last
- * (which project). Cut by SEGMENT rather than by character count, so what is
- * left is still a path. If it is still too wide the box truncates it, and that
- * truncation eats the front — see `truncate-start` in `styles.css`.
- */
-function elidePath(path: string): string {
-  const parts = path.split(/[\\/]/);
-  if (parts.length <= 5) return path;
-  const sep = path.includes('\\') ? '\\' : '/';
-  return [parts[0], parts[1], '…', parts[parts.length - 2], parts[parts.length - 1]].join(sep);
-}
 
 /**
  * The Claude Code CLI, running in the page.
@@ -677,10 +659,14 @@ export function SessionTerminal({
     // screen is the way back to the bar, and the way out of the terminal is the
     // × on that bar. The desktop keeps its third state and its own rule: full
     // screen puts back whatever opening it interrupted.
-    if (!mobile && !backToBar) return;
+    if (!mobile && !backToBar) {
+      // Still open, and still what was being typed into.
+      focusOnOpen.current = true;
+      return;
+    }
     setBackToBar(false);
     setMinimised(true);
-  }, [mobile, backToBar]);
+  }, [mobile, backToBar, focusOnOpen]);
   // What Android's Back calls. See the registration far above.
   leaveFullRef.current = leaveFull;
   useGiveWay(yieldTo, () => {
@@ -699,6 +685,8 @@ export function SessionTerminal({
       {error}
     </div>
   );
+  /** The same kind it was: a dead administrator CLI comes back as one. */
+  const restart = running || (elevated ? elevatedBlocked : blocked) ? undefined : () => start.mutate(elevated);
   const askToClose = () => {
     if (running && closingNeedsAsking(queryClient, sessionId)) setConfirmClose(true);
     else close.mutate();
@@ -714,163 +702,28 @@ export function SessionTerminal({
         mobile || fullNow ? '' : 'rounded-lg border border-[var(--border)]'
       }`}
     >
-      {/* The bar IS the way in, so there is no button to press: a click on it
-          opens the panel and puts the cursor in the terminal, and the focus
-          leaving is what puts it away again. `cursor-pointer` only while
-          collapsed — open, the bar is a label and the click is a no-op that
-          merely keeps the focus where it already is. */}
       {!mobile && (
-      <div
-        // **Never wrapped**, and that is the fix rather than the preference:
-        // with `flex-wrap` on, a long cwd does not fit after the `❯` at its
-        // full content width, so it is placed on the NEXT line and shrunk
-        // there — leaving a first row holding one glyph and nothing else. It
-        // truncates on one line instead, which is what the ellipsis was for.
-        className={`flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-2 py-1 text-[11px] text-[var(--text-dim)] ${
-          minimised ? 'cursor-pointer hover:text-[var(--text)]' : ''
-        }`}
-        title={minimised ? 'Click to open the terminal' : undefined}
-      >
-        <span className="shrink-0 text-[var(--accent)]">❯</span>
-        <span className="shrink-0">
-          {running ? 'claude' : exit ? `claude exited (code ${exit.code ?? 'killed'})` : 'claude'}
-        </span>
-        {/* Said on the bar, where it is seen while typing, and in words: a
-            colour alone would be a state you have to have been told about. */}
-        {elevated && <span className="shrink-0 rounded bg-amber-500/15 px-1 text-amber-300">🛡 Administrator</span>}
-        {/* The folder, with its middle taken out and — if it STILL does not fit
-            — its front. Which end survives is the whole point: every session
-            started from the app lives six segments down the same temp folder,
-            so the first half of the path is the half that says nothing. */}
-        {cwd && (
-          <span className="truncate-start min-w-0 flex-1 truncate opacity-80" title={cwd}>
-            {elidePath(cwd)}
-          </span>
-        )}
-        {status.data?.pid ? <span className="shrink-0">pid {status.data.pid}</span> : null}
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          {!running && (
-            <button
-              type="button"
-              // The same kind it was: a dead administrator CLI comes back as one.
-              onClick={() => start.mutate(elevated)}
-              disabled={start.isPending || !!(elevated ? elevatedBlocked : blocked)}
-              className="rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40"
-            >
-              {start.isPending ? 'starting…' : '❯ start again'}
-            </button>
-          )}
-          {/* The text size — two buttons, and the number lives in the tooltip.
-              A reading on the bar would be a third control on a row that is
-              right-aligned, so every press would slide the buttons beside it
-              out from under the pointer doing the pressing.
-
-              On an OPEN panel, full screen INCLUDED, which is where it differs
-              from the pin: a title bar has no text to size, and a terminal
-              filling the window is the one most worth sizing. The pin is absent
-              there because it answers a focus rule full screen is not subject
-              to; this answers nothing but the eyes.
-
-              And it is not this panel's setting: it is every terminal's
-              ([terminalPrefs]), which is why the button holds no state of its
-              own and the tooltip says so.
-
-              The tooltip carries the default beside the size, because there is
-              no Reset here and a bare number cannot tell you how far from
-              ordinary you have got — 8 px means nothing until you know it
-              started at 12. Two presses back is the reset, and knowing which
-              way is all it takes. */}
-          {!minimised && (
-            <>
-              <button
-                type="button"
-                onClick={() => zoomBy(-1)}
-                disabled={fontSize <= TERMINAL_FONT_MIN}
-                title={`Smaller text, in every terminal (now ${String(fontSize)} px, default ${String(TERMINAL_FONT_DEFAULT)})`}
-                className="rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40"
-              >
-                A−
-              </button>
-              <button
-                type="button"
-                onClick={() => zoomBy(1)}
-                disabled={fontSize >= TERMINAL_FONT_MAX}
-                title={`Bigger text, in every terminal (now ${String(fontSize)} px, default ${String(TERMINAL_FONT_DEFAULT)})`}
-                className="rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40"
-              >
-                A+
-              </button>
-            </>
-          )}
-          {/* Only on an OPEN panel, and never in full screen: the pin answers
-              the focus rule, and neither a title bar nor a window-filling
-              terminal is subject to it. */}
-          {!fullNow && !minimised && (
-            <button
-              type="button"
-              aria-pressed={pinned}
-              onClick={() => setPinned((v) => !v)}
-              title={
-                pinned
-                  ? 'Pinned open — click to let the focus put it away again'
-                  : 'Keep it open even when the focus goes elsewhere'
-              }
-              // Pressed, it keeps the lit background rather than borrowing the
-              // hover one: a state you have to point at to see is a state that
-              // is invisible from where the panel is being read.
-              className={`flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)] ${
-                pinned ? 'bg-[var(--bg-hover)] text-[var(--accent)]' : 'hover:text-[var(--text)]'
-              }`}
-            >
-              {/* A tack: the wide cap a thumb presses, the body under it, and
-                  the needle. The silhouette is what has to survive 12 px, so it
-                  is the shape that carries the icon and the detail inside it is
-                  allowed to close up — a circle on a stick was the first attempt
-                  and read as a balloon, which is a different symbol entirely.
-                  The FILL is the state, pressed in while it is holding the panel
-                  open, and the word beside it never changes: the buttons are
-                  right-aligned, so a label that grew would slide the icon out
-                  from under the pointer that was clicking it. */}
-              <svg
-                aria-hidden
-                viewBox="0 0 24 24"
-                className="size-3 shrink-0"
-                fill={pinned ? 'currentColor' : 'none'}
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
-                <path d="M12 17v5" fill="none" />
-              </svg>
-              pin
-            </button>
-          )}
-          <button
-            type="button"
-            // Opens the panel on the way in, puts it back on the way out, and
-            // takes the focus into the terminal ([enterFull]).
-            onClick={fullNow ? leaveFull : enterFull}
-            // It never says "close": one word for two different things is how a
-            // button that gives the conversation back gets read as the one that
-            // ends a CLI mid-turn.
-            title={fullNow ? 'Back to a panel under the conversation — the terminal is not closed' : 'Fill the page'}
-            className="rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
-          >
-            {fullNow ? '⤡ restore' : '⤢ maximise'}
-          </button>
-          <button
-            type="button"
-            onClick={askToClose}
-            title={running ? 'Stop Claude and close this terminal' : 'Close this terminal'}
-            className="ml-1 flex items-center gap-1 rounded border border-[var(--border)] px-1.5 py-0.5 hover:border-red-400/60 hover:text-red-300"
-          >
-            <CloseIcon className="size-3" />
-            close
-          </button>
-        </div>
-      </div>
+        <TerminalBar
+          open={!minimised}
+          full={fullNow}
+          running={running}
+          exitCode={exit?.code ?? null}
+          elevated={elevated}
+          cwd={cwd}
+          startedAt={status.data?.startedAt ?? null}
+          pid={status.data?.pid ?? null}
+          live={live}
+          fontSize={fontSize}
+          pinned={pinned}
+          onZoom={zoomBy}
+          onPin={() => setPinned((v) => !v)}
+          onOpen={expand}
+          onHide={() => setMinimised(true)}
+          onFull={fullNow ? leaveFull : enterFull}
+          onClose={askToClose}
+          onRestart={restart}
+          restarting={start.isPending}
+        />
       )}
       {fullNow && notice}
       {/* The xterm host. `min-h-0` so it can be smaller than its content, which
@@ -918,8 +771,7 @@ export function SessionTerminal({
           onOpen={expand}
           onHide={leaveFull}
           onClose={askToClose}
-          // The same kind it was: a dead administrator CLI comes back as one.
-          onRestart={running || (elevated ? elevatedBlocked : blocked) ? undefined : () => start.mutate(elevated)}
+          onRestart={restart}
           restarting={start.isPending}
         />
       )}
@@ -1028,40 +880,19 @@ export function SessionTerminal({
         />
       )}
       {!open && !blocked && !mobile && (
-        <div
-          className="flex items-center gap-2 rounded-2xl border border-[var(--border)] bg-[var(--bg-raised)] px-3 py-2 text-xs"
-          style={{
-            // The follow pill floats in this corner; give it back where the
-            // column reaches the window's edge. Same `max()` the composer does.
-            paddingRight: columnWidth
-              ? `max(0.75rem, calc(${String(PILL_CORNER_PX)}px - var(--conv-box, 100vw) / 2 + ${columnWidth} / 2))`
-              : undefined,
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => start.mutate(false)}
-            disabled={start.isPending}
-            className="rounded-lg border border-[var(--border)] px-2 py-1 text-[var(--text)] hover:border-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {start.isPending && start.variables === false ? 'starting…' : '❯ Start an embedded terminal here'}
-          </button>
-          {/* Only where it can work. Administrator terminals are off until
-              somebody turns them on, and a dead shield on every start bar of
-              every session would be a second thing on a bar that says one —
-              for a feature most people will never switch on. Settings is where
-              its state is told. */}
-          {!elevatedBlocked && (
-            <button
-              type="button"
-              onClick={() => start.mutate(true)}
-              disabled={start.isPending}
-              className="rounded-lg border border-amber-500/50 px-2 py-1 text-amber-300 hover:border-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {start.isPending && start.variables === true ? 'starting…' : '🛡 as administrator'}
-            </button>
-          )}
-        </div>
+        <StartTerminalBar
+          cwd={cwd}
+          starting={start.isPending}
+          // The follow pill floats in this corner; give it back where the column
+          // reaches the window's edge. Same `max()` the composer does.
+          paddingRight={
+            columnWidth
+              ? `max(0.375rem, calc(${String(PILL_CORNER_PX)}px - var(--conv-box, 100vw) / 2 + ${columnWidth} / 2))`
+              : undefined
+          }
+          onStart={() => start.mutate(false)}
+          onStartElevated={elevatedBlocked ? undefined : () => start.mutate(true)}
+        />
       )}
     </div>
   );

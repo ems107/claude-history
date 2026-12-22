@@ -1,8 +1,10 @@
 import type { LiveInfo } from '@claude-history/shared';
-import { ChevronDownIcon, ChevronUpIcon, CloseIcon, PromptIcon, RestartIcon, ShieldIcon } from '../icons.tsx';
+import { ChevronDownIcon, ChevronUpIcon, CloseIcon, RestartIcon, ShieldIcon } from '../icons.tsx';
 import { formatDateTimeShort } from '../../lib/format.ts';
-import { stepTerminalFontSize, TERMINAL_FONT_MAX, TERMINAL_FONT_MIN } from '../../lib/terminalPrefs.ts';
-import { isWaiting, isWorking } from './WorkingIndicator.tsx';
+import { pressFeedback } from '../../lib/haptics.ts';
+import { stepTerminalFontSize } from '../../lib/terminalPrefs.ts';
+import { terminalState, TerminalTile, TextSize } from './terminalParts.tsx';
+import { isWaiting } from './WorkingIndicator.tsx';
 
 /**
  * The foot of a session on a phone, edge to edge. One shape for everything that
@@ -23,13 +25,10 @@ export const mainButton = `${BUTTON} bg-[var(--accent)] text-[var(--accent-ink)]
 
 const folderOf = (cwd: string): string => cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? cwd;
 
-/**
- * The terminal and how it is. The tile is a prompt, or a shield when it runs with
- * administrator rights, and the dot in its corner is the state.
- */
+/** The terminal and how it is. */
 function Status({
   dot,
-  elevated = false,
+  elevated,
   title,
   detail,
 }: {
@@ -40,25 +39,7 @@ function Status({
 }) {
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2.5">
-      <span
-        className={`relative flex size-9 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-hover)] ${
-          elevated ? 'text-amber-300' : dot ? 'text-[var(--text)]' : 'text-[var(--text-dim)]'
-        }`}
-      >
-        {elevated ? (
-          <span role="img" aria-label="Administrator">
-            <ShieldIcon className="size-[18px]" />
-          </span>
-        ) : (
-          <PromptIcon className="size-[18px]" />
-        )}
-        {dot && (
-          <span
-            aria-hidden
-            className={`absolute -right-0.5 -bottom-0.5 size-3 rounded-full border-2 border-[var(--bg-raised)] ${dot}`}
-          />
-        )}
-      </span>
+      <TerminalTile dot={dot} elevated={elevated} />
       <span className="min-w-0 flex-1 leading-tight">
         <span className="block truncate text-sm font-medium text-[var(--text)]">{title}</span>
         <span className="mt-0.5 block truncate text-xs text-[var(--text-dim)]">{detail}</span>
@@ -89,6 +70,7 @@ export function StartTerminalFooter({
       {onStartElevated && (
         <button
           type="button"
+          onPointerDown={pressFeedback}
           onClick={onStartElevated}
           disabled={starting}
           aria-label="Open as administrator"
@@ -98,7 +80,7 @@ export function StartTerminalFooter({
           Admin
         </button>
       )}
-      <button type="button" onClick={onStart} disabled={starting} className={`${mainButton} px-5`}>
+      <button type="button" onPointerDown={pressFeedback} onClick={onStart} disabled={starting} className={`${mainButton} px-5`}>
         Open
       </button>
     </div>
@@ -143,30 +125,25 @@ export function TerminalFooter({
   onRestart?: () => void;
   restarting: boolean;
 }) {
-  const [dot, title] = !running
-    ? [exitCode === 0 ? 'bg-zinc-500' : 'bg-red-400', `Ended (code ${String(exitCode ?? 'killed')})`]
-    : isWaiting(live)
-      ? ['animate-pulse bg-amber-400', full ? 'Waiting' : 'Waiting for you']
-      : isWorking(live)
-        ? ['animate-pulse bg-[var(--accent)]', 'Working']
-        : ['bg-green-400', live ? 'Ready' : 'Open'];
+  const { dot, title } = terminalState({ running, exitCode }, live);
   const status = (
     <Status
       dot={dot}
       elevated={elevated}
-      title={title}
-      // Open, the buttons leave room for the folder alone.
+      // Open, the buttons leave room for one word and the folder.
+      title={full && running && isWaiting(live) ? 'Waiting' : title}
       detail={`${cwd ? folderOf(cwd) : ''}${startedAt && !full ? ` · since ${formatDateTimeShort(startedAt)}` : ''}`}
     />
   );
   const restart = onRestart && (
-    <button type="button" onClick={onRestart} disabled={restarting} aria-label="Start again" className={`${quietButton} w-10`}>
+    <button type="button" onPointerDown={pressFeedback} onClick={onRestart} disabled={restarting} aria-label="Start again" className={`${quietButton} w-10`}>
       <RestartIcon className="size-[18px]" />
     </button>
   );
   const close = (
     <button
       type="button"
+      onPointerDown={pressFeedback}
       onClick={onClose}
       aria-label={running ? 'End Claude and close the terminal' : 'Close the terminal'}
       className={`${quietButton} pr-3 pl-2.5`}
@@ -179,32 +156,17 @@ export function TerminalFooter({
   if (!full) {
     return (
       <div className={`${footerStripClass} border-t border-[var(--border)]`}>
-        <button type="button" onClick={onOpen} className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center text-left">
+        <button type="button" onPointerDown={pressFeedback} onClick={onOpen} className="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center text-left">
           {status}
         </button>
         {restart}
         {close}
-        <button type="button" onClick={onOpen} aria-label="Open the terminal" className={`${mainButton} w-11`}>
+        <button type="button" onPointerDown={pressFeedback} onClick={onOpen} aria-label="Open the terminal" className={`${mainButton} w-11`}>
           <ChevronUpIcon className="size-5" />
         </button>
       </div>
     );
   }
-  // The focus stays where it is, in the terminal or out of it. Given to it, the
-  // keyboard would come up and this strip go at the first press; taken from it, the
-  // keyboard would close on whoever was typing.
-  const zoom = (dir: 1 | -1, label: string, size: string, disabled: boolean) => (
-    <button
-      type="button"
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={() => stepTerminalFontSize(dir)}
-      disabled={disabled}
-      aria-label={label}
-      className={`h-full w-9 cursor-pointer active:bg-[var(--border)] disabled:opacity-40 ${size}`}
-    >
-      A
-    </button>
-  );
   return (
     <div className={footerStripClass}>
       {status}
@@ -212,12 +174,17 @@ export function TerminalFooter({
       {close}
       {/* Not on a program that has ended, whose row has the button to start it. */}
       {running && (
-        <span className={`${quietButton} gap-0 overflow-hidden active:bg-[var(--bg-hover)]`}>
-          {zoom(-1, 'Smaller text', 'text-xs', fontSize <= TERMINAL_FONT_MIN)}
-          {zoom(1, 'Bigger text', 'text-lg', fontSize >= TERMINAL_FONT_MAX)}
-        </span>
+        // Not through the terminal's own `zoomBy`, which gives it the focus: that is
+        // the keyboard coming up, and this strip going, at the first press.
+        <TextSize
+          fontSize={fontSize}
+          onStep={stepTerminalFontSize}
+          onPress={pressFeedback}
+          className={`${quietButton} gap-0 overflow-hidden text-sm active:bg-[var(--bg-hover)]`}
+          buttonClass="h-full w-9 active:bg-[var(--border)]"
+        />
       )}
-      <button type="button" onClick={onHide} aria-label="Hide the terminal" className={`${quietButton} w-11`}>
+      <button type="button" onPointerDown={pressFeedback} onClick={onHide} aria-label="Hide the terminal" className={`${quietButton} w-11`}>
         <ChevronDownIcon className="size-5" />
       </button>
     </div>

@@ -37,7 +37,7 @@ export function BlockedBar({
       className={
         strip
           ? `${footerStripClass} border-t border-[var(--border)] text-xs leading-relaxed text-amber-200/90`
-          : 'flex items-start gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-200/90'
+          : 'flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-200/90'
       }
       style={
         // The follow pill floats in this corner where the column reaches the

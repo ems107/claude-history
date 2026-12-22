@@ -171,11 +171,13 @@ Measure the target, not the box around it. A control can obey this on the outsid
 
 ## The composer and the terminal
 
-- **The keyboard is asked not to suggest, and that is all it is.** A terminal is not prose, so `spellcheck` and `autocomplete` go off beside the `autocorrect`/`autocapitalize` xterm sets itself, and where a keyboard honours that the suggestion strip goes away. Where one does not, see *Samsung Keyboard* below — it is the one thing in this work that is known broken and left that way.
+- **The keyboard is asked not to suggest, and that is all it is.** A terminal is not prose, so `spellcheck` and `autocomplete` go off beside the `autocorrect`/`autocapitalize` xterm sets itself, and where a keyboard honours that the suggestion strip goes away. Samsung's does not, and [no longer has to](#samsung-keyboard-and-what-its-prediction-broke).
 - **Enter is a newline on a phone and Send is the button.** A soft keyboard has no Shift+Enter, so with Enter sending there was no way to type a second line at all: every paragraph break sent the message. Which is why that button has to be a real target.
 - **The terminal fills the page when it opens**: everything under the two headers, edge to edge, and it is worked out from its being open, never stored beside it. **There are two states and not three**, and storing the second one is what produced the third: the handover from `/new` is a fresh mount that knew it was open and not that it was full, so every session started from a phone ended up as 380px of panel under two headers until you left it and came back.
 - **The foot of a session is one strip** (`TerminalFooter`), edge to edge and always in the same place. With a terminal, the whole of what it says opens it, and what opens it and what hides it are the same spot. **With none, what it says is not a button**: starting Claude is asked for, with *Open* or *Admin*. It goes while the keyboard is up on a short window, as the app's header does (`useTerminalKeyboard`), and that is read off the window having got shorter: Back puts the keyboard away and leaves the focus in the terminal, so the focus does not tell.
 - **The foot and the keys are one panel, and it has no frames** (`quietButton`, `mainButton`). A border around each of nineteen buttons is all anybody saw. Filled keys in two tones instead, what types lighter than what does, and **one thing at a time in the accent**: *Open*, then the ▴, then Enter. The four arrows are one drawing turned (`ArrowIcon`): as characters each came out at the size its font gave it.
+- **Every press shakes the phone, and so does every step of a held arrow** (`lib/haptics.ts`): 10 ms and 5, given to the motor as asked, read off `dumpsys vibrator` on the DT50. The Vibration API needs no HTTPS. It does need the page to have been touched once, so the first tap after a load is silent.
+- **A press leaves the keyboard as it is** (`keepKeyboard`). Put away with Back, the focus is still in the terminal, and Android brought the keyboard back for a tap on any key. So the focus is let go of then, and kept while the keyboard is up. No emulation shows it: only a phone.
 - **The session's header stays, unless the window is short and wider than tall** — a phone on its side, or a small one with its keyboard up — where it would leave the terminal hardly any rows, and then only while the terminal has the focus: the keyboard comes up for the session's name too. The app's own header already goes on a short window, which a phone with its keyboard up is.
 - **Turning the phone does not shrink it.** On its side a phone is above the breakpoint, so the terminal is the desktop's, maximised, and Back still puts it away (`useBackDismiss`'s `wideToo`, asked by `pointer: coarse`).
 - **The keys a CLI needs are not on the keyboard**, and all of them are in sight: two rows of seven with the arrows where a keyboard has them, and an Enter as tall as both. It was one row that scrolled, which hid half of them. Everything goes through `term.input()`, so it takes the same path up the socket as a keystroke and nothing there needs to know a socket exists. A key fires **on the way up, with the finger still on it**, so a press on the wrong one can be slid off; a held arrow repeats. Never on a `click`: Android ends a slow press without one, and the Enter is the only key that sends.
@@ -192,40 +194,11 @@ Measure the target, not the box around it. A control can obey this on the outsid
   Gboard moves the caret itself instead of sending arrows, so there the drag moves nothing in the terminal in either direction, and the caret is put back at the end.
 - Paste has a box of its own: `navigator.clipboard` is `[SecureContext]` and does not exist over plain HTTP ([AI_REMOTE_ACCESS.md](AI_REMOTE_ACCESS.md#http-and-the-two-things-it-breaks)), and long-pressing a canvas offers nothing to paste into.
 
-## Samsung Keyboard, and the one thing that is known broken
+## Samsung Keyboard, and what its prediction broke
 
-> **To be checked again on that phone.** This was written while xterm carried the typing. `lib/softKeyboard.ts` carries it now and does what the second route at the end proposes, which ought to settle (1) and (2). A composition works that way in Chrome, driven over CDP, but nobody has tried it with this keyboard yet.
+With predictive text on it holds the word being typed as provisional, and corrects it when it is done. While xterm carried the typing that broke the terminal: the word arrived in one piece at the space, and typing in the middle of a line deleted and inserted characters nobody typed. `lib/softKeyboard.ts` settled both, **confirmed on a Galaxy S25 Ultra with prediction on**: the letters go out as they come, and a line that was moved in is closed off to corrections.
 
-**Galaxy S25 Ultra · Samsung Keyboard · predictive text ON.** Typing in the embedded terminal misbehaves in three escalating ways:
-
-1. A word does not appear as you type it. It arrives in one piece when you press space, and until then the CLI's own cursor is missing from where you are typing — as far as the CLI is concerned you have typed nothing.
-2. Put the cursor into the middle of a line already typed and carry on, and characters are deleted and inserted that nobody typed.
-3. Switch predictive text off and every bit of it goes away.
-
-Chrome and Firefox alike, so it is the keyboard and not the engine. No other keyboard tried does it — the check device's Gboard included, which is why none of this can be reproduced or verified from here.
-
-**The mechanism.** An Android keyboard does not send letters one at a time: it holds the word being typed in a *composing region* — provisional, revisable — and commits it at a space. xterm plays along (`CompositionHelper`): while a composition is open it sends NOTHING to the PTY and draws the letters in an overlay of its own, releasing the whole word at the end. Right in a text field, wrong in a terminal. (2) is the same mechanism one step further: the keyboard asks the field what surrounds the cursor, decides which word it is correcting, and issues "delete N back, insert this" — which arrives as backspaces the CLI applies at ITS cursor, somewhere else entirely.
-
-**What was tried, and failed.** All of it verified on the device, never assumed:
-
-| Attempt | Result |
-| --- | --- |
-| `autocorrect` / `autocapitalize` off (xterm's own) | ignored — this is the generic NO_SUGGESTIONS flag, and it is the one Samsung's predictor does not honour |
-| `spellcheck=false`, `autocomplete=off` beside them | ignored, same flag. **Kept anyway**: it costs nothing and other keyboards do honour it |
-| `inputmode="email"` | ignored. The build really was live — the comma key had become `@`, which is how it was checked |
-| `inputmode="url"` | ignored. **Not kept**: both variations cost the comma key, which a prompt written to Claude needs and which is nowhere else on a phone, while `/` is already on the accessory bar |
-
-The useful fact left behind: **the variations are honoured one at a time rather than as a class.** "Not a sentence" is not a single switch, so a third variation would prove nothing about the first two.
-
-**The workaround is the device setting**, and it is not a bad one: in a terminal you type commands and paths, so a corrector has nothing to offer and prediction is worth turning off on its own merits.
-
-**If it is ever worth fixing properly**, two routes, neither cheap and neither verifiable without a phone that has the bug:
-
-- **An input element of our own, `type="password"`.** The Android IME contract *requires* auto-correction, auto-completion and gesture input to be off in a password field — the only guarantee in this area that does not depend on a vendor's goodwill — and the layout stays a normal QWERTY. A `<textarea>` cannot be one, so it means an input over the terminal forwarding to `term.input()`, and with it a second input path to keep working: Enter, backspace, the sticky modifiers, the touch scroll, selection. Chrome may also offer the password manager on it.
-- **Handling the composition ourselves.** On each `compositionupdate`, diff the composing string against what was last sent and push the delta straight at the socket, swallowing xterm's own flush at `compositionend`. It is the only route that works *with* prediction on rather than by switching it off, and it would fix (1) outright; whether it fixes (2) is unknown. Roughly fifty lines of subtle code on the path every keystroke takes, the desktop's included.
-
-The second is the better answer and the first is the surer one. Both are a bad trade against a device setting until somebody is typing into that terminal every day.
-
+**It cannot be asked not to predict**, which is worth knowing before trying again. It ignores `autocorrect`, `autocapitalize`, `spellcheck` and `autocomplete`, which other keyboards honour, and `inputmode` as `email` or `url`, which besides cost the comma key: a prompt needs it, and it is nowhere else on a phone.
 
 ## Verifying it
 

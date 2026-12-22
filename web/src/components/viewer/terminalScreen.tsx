@@ -9,6 +9,8 @@ import { ArrowIcon, EnterIcon, PasteIcon } from '../icons.tsx';
 import { mainButton, quietButton } from './TerminalFooter.tsx';
 import { ACCENT_EVENT } from '../../lib/appIdentity.ts';
 import { bindSoftKeyboard, type SoftKeyboard } from '../../lib/softKeyboard.ts';
+import { pressFeedback, stepFeedback } from '../../lib/haptics.ts';
+import { keepKeyboard } from '../../lib/mobile.ts';
 import { getTerminalFontSize, stepTerminalFontSize, useTerminalFontSize } from '../../lib/terminalPrefs.ts';
 
 /**
@@ -57,10 +59,7 @@ function themeFrom(el: HTMLElement): Record<string, string> {
  * the socket as a keystroke, sticky Ctrl and all, and nothing here needs to know
  * a socket exists.
  *
- * `onPointerDown` with `preventDefault`, not `onClick`: a tap on a button would
- * otherwise take the focus off the terminal, which on Android closes the
- * keyboard — so the bar would put a key through and dismiss the keyboard in the
- * same gesture, every time.
+ * And it needs no focus in the terminal, so a key works with the keyboard away.
  */
 interface Key {
   label: ReactNode;
@@ -227,6 +226,7 @@ export function PasteBox({ onSend, onCancel }: { onSend: (text: string) => void;
       <div className="flex items-center gap-2">
         <button
           type="button"
+          onPointerDown={pressFeedback}
           onClick={onCancel}
           className={`${quietButton} flex-1`}
         >
@@ -235,6 +235,7 @@ export function PasteBox({ onSend, onCancel }: { onSend: (text: string) => void;
         <button
           type="button"
           disabled={text === ''}
+          onPointerDown={pressFeedback}
           onClick={() => onSend(text)}
           className={`${mainButton} flex-1`}
         >
@@ -261,9 +262,8 @@ const TONE: Record<Tone, string> = {
  * One key on the accessory bar.
  *
  * **It fires on the way UP**, with the finger still on it, so a press that lands
- * on the wrong key can be slid off it. `preventDefault` goes on the way down: it
- * stops the press taking the focus off the terminal, which on Android closes the
- * keyboard. Not a `click`, which a slow press on Android does not end in. A key
+ * on the wrong key can be slid off it. The way down leaves the phone's keyboard as
+ * it is ([keepKeyboard]). Not a `click`, which a slow press on Android does not end in. A key
  * that `repeats` goes on firing while it is held, as an arrow does on any
  * keyboard.
  */
@@ -302,7 +302,7 @@ function TerminalKey({
       aria-label={title}
       aria-pressed={active || undefined}
       onPointerDown={(e) => {
-        e.preventDefault();
+        keepKeyboard(e);
         if (e.button !== 0) return;
         end();
         // A mouse let go of outside the key would never be heard otherwise.
@@ -310,9 +310,11 @@ function TerminalKey({
         const mine: NonNullable<typeof press.current> = { id: e.pointerId, repeated: false };
         press.current = mine;
         setPressed(true);
+        pressFeedback();
         if (!repeats) return;
         const again = () => {
           mine.repeated = true;
+          stepFeedback();
           latest.current();
           mine.timer = window.setTimeout(again, REPEAT_EVERY_MS);
         };
@@ -582,14 +584,9 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
      * same request, and on a keyboard that honours it the suggestion strip goes
      * away — measured on the check device, where it did.
      *
-     * **It does not fix the one keyboard that ignores it.** Samsung Keyboard
-     * with predictive text on composes regardless, and the whole story — what
-     * that breaks, what was tried, and what would actually fix it — is in
-     * [AI_MOBILE.md](../../../../docs/AI_MOBILE.md) under *Samsung Keyboard*.
-     * What is NOT set here is `inputMode`: the two non-linguistic variations
-     * were tried and neither stopped it, and both cost the comma key — which a
-     * prompt written to Claude needs and which is nowhere else on a phone,
-     * where `/` is already a key on the accessory bar.
+     * Samsung Keyboard predicts regardless, and [softKeyboard] is what copes with it.
+     * What is NOT set here is `inputMode`: it did not stop it either, and it cost the
+     * comma key, which a prompt written to Claude needs ([AI_MOBILE.md]).
      */
     const ime = term.textarea;
     if (ime) {
