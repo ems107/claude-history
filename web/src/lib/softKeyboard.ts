@@ -15,10 +15,13 @@ const ROOM = `\n${'\u2003'.repeat(255)}`;
 const ROOM_OR_ITS_REST = /\n?\u2003*$/;
 
 /**
- * What ends the word before the cursor once the program's cursor is elsewhere.
- * Two characters, so that a room without its newline does not take this one's.
+ * And what it finds before the cursor while nothing typed is open to correction.
+ *
+ * The newline ends whatever word the keyboard had there, and the space after it is
+ * so that a room without its own newline does not take this one. The rest is not
+ * the room's em spaces, for the same reason.
  */
-const BREAK = '\n ';
+const START = `${'\u2002'.repeat(255)}\n `;
 /** Longer than the gap between two arrows of one drag, which it must not disturb. */
 const BREAK_AFTER_MS = 150;
 
@@ -50,13 +53,15 @@ export interface SoftKeyboard {
  *
  * **The field has to be what the program has before its cursor**, or the
  * Backspaces delete something else. An arrow or a Tab breaks that, and nothing
- * here can know what the line is now, so what was typed is closed off as a line
- * of its own ([BREAK]): the keyboard then has no word left to correct.
+ * here can know what the line is now, so the field goes back to [START]: the
+ * keyboard then has no word left to correct.
  *
- * And the field has [ROOM] after the caret. Samsung Keyboard turns a drag along
- * the space bar into arrow keys and only sends the ones the field has room for;
- * the caret is always at the end, so to the right there was never any. xterm
- * reads and writes this `value` too, hence it answering without the room.
+ * And the field is never empty on either side of the caret, which is what [START]
+ * and [ROOM] are for. Samsung Keyboard turns a drag along the space bar into arrow
+ * keys and only sends the ones the field has room for: with nothing after the
+ * caret it never went right, and with nothing before it, which is how a terminal
+ * opened, it did not go left until something was typed. xterm reads and writes
+ * this `value` too, hence it answering without the room.
  */
 export function bindSoftKeyboard(term: Terminal): SoftKeyboard | null {
   const field = term.textarea;
@@ -66,7 +71,7 @@ export function bindSoftKeyboard(term: Terminal): SoftKeyboard | null {
 
   /** The field as the program last heard of it. */
   let sent = '';
-  /** Where the text still open to correction starts: what is before it was closed off. */
+  /** Where what was typed starts, which is what is open to correction. */
   let open = 0;
   /**
    * Where the edit under way starts, so that what it typed is read off the field:
@@ -82,7 +87,7 @@ export function bindSoftKeyboard(term: Terminal): SoftKeyboard | null {
   /** A composition's caret is the keyboard's to place. */
   let composing = false;
 
-  const put = (text: string, openFrom = 0) => {
+  const put = (text: string, openFrom: number) => {
     sent = text;
     open = openFrom;
     borrowed = false;
@@ -93,25 +98,28 @@ export function bindSoftKeyboard(term: Terminal): SoftKeyboard | null {
     // caret takes the focus back.
     if (document.activeElement === field) field.setSelectionRange(text.length, text.length);
   };
+  const startOver = () => put(START, START.length);
   Object.defineProperty(field, 'value', {
     configurable: true,
     get: (): string => (get.call(field) as string).replace(ROOM_OR_ITS_REST, ''),
     set(text: string) {
-      put(text);
-      borrowed = text !== '';
+      if (text === '') return startOver();
+      put(text, 0);
+      borrowed = true;
     },
   });
-  // xterm selects the field on a long press, to offer Copy. The room is not part
-  // of what there is to copy.
-  field.select = () => field.setSelectionRange(0, field.value.length);
+  // xterm selects the field on a long press, to offer Copy, whether or not it has
+  // anything selected to lend. Only what it lent is there to be copied.
+  field.select = () => {
+    const end = field.value.length;
+    field.setSelectionRange(borrowed ? 0 : end, end);
+  };
 
   let breakTimer: number | undefined;
   const breakNow = () => {
     window.clearTimeout(breakTimer);
     breakTimer = undefined;
-    const text = field.value;
-    if (borrowed) put('');
-    else if (text !== '' && (open < text.length || !text.endsWith(BREAK))) put(text + BREAK, text.length + BREAK.length);
+    if (field.value !== START) startOver();
   };
   const lineChanged = () => {
     window.clearTimeout(breakTimer);
@@ -126,6 +134,7 @@ export function bindSoftKeyboard(term: Terminal): SoftKeyboard | null {
       borrowed = false;
       sent = text;
       term.input(text || DEL);
+      if (text === '') lineChanged();
       return;
     }
     if (text === sent) return;
@@ -134,8 +143,8 @@ export function bindSoftKeyboard(term: Terminal): SoftKeyboard | null {
     // Two emoji can share their first half.
     if (/[\ud800-\udbff]/.test(text[same - 1] ?? '')) same--;
     if (same < open) {
-      // What was closed off is not what the program's cursor has before it: a
-      // whole word deleted there is worth one Backspace, whatever its length.
+      // [START] is not what the program's cursor has before it: whatever the
+      // keyboard deletes of it, a word or a character, is worth one Backspace.
       const typed = text.slice(from ?? same);
       term.input(DEL.repeat(graphemes(sent.slice(open)).length + 1) + typed);
       open = text.length - typed.length;
@@ -148,23 +157,29 @@ export function bindSoftKeyboard(term: Terminal): SoftKeyboard | null {
 
   /**
    * Some keyboards move the caret themselves instead of sending arrows (Gboard),
-   * and a caret left inside the room has them delete from the room.
+   * and a caret left inside the room has them delete from the room. And they have a
+   * Select all, which is for what was typed: what nobody typed must not be copied,
+   * nor counted when something is typed over the selection.
    */
-  const keepOutOfRoom = () => {
+  const keepToTyped = () => {
     // Not without the focus, for WebKit's sake again: a caret's move is reported
     // late, and by then the user may be typing somewhere else.
     if (composing || document.activeElement !== field) return;
     if (!(get.call(field) as string).endsWith(ROOM)) put(field.value, open);
     const { selectionStart: from, selectionEnd: to } = field;
-    if (borrowed && from === to) put('');
+    if (borrowed && from === to) startOver();
     const end = field.value.length;
-    if (from === to ? from !== end : to > end) field.setSelectionRange(from === to ? end : Math.min(from, end), end);
+    const last = from === to ? end : Math.min(to, end);
+    const first = from === to ? end : Math.max(from, open);
+    if (first >= last) {
+      if (from !== end || to !== end) field.setSelectionRange(end, end);
+    } else if (first !== from || last !== to) field.setSelectionRange(first, last);
   };
   field.addEventListener('focus', () => {
     // xterm lends the text, then takes the focus, and only then selects it.
-    if (!borrowed) keepOutOfRoom();
+    if (!borrowed) keepToTyped();
   });
-  field.addEventListener('selectionchange', keepOutOfRoom);
+  field.addEventListener('selectionchange', keepToTyped);
 
   // On the element around the field and on the way down, which is before xterm.
   const before = <K extends keyof HTMLElementEventMap>(type: K, handle: (e: HTMLElementEventMap[K]) => void) =>
@@ -174,17 +189,17 @@ export function bindSoftKeyboard(term: Terminal): SoftKeyboard | null {
     if (e.keyCode !== 229) return;
     e.stopPropagation();
     if (breakTimer !== undefined && !composing) breakNow();
-    keepOutOfRoom();
+    keepToTyped();
   });
   before('beforeinput', () => {
-    if (borrowed && (field.selectionStart > 0 || field.selectionEnd < field.value.length)) put('');
+    if (borrowed && (field.selectionStart > 0 || field.selectionEnd < field.value.length)) startOver();
     editFrom = field.selectionStart;
   });
   before('input', (e) => {
     e.stopPropagation();
     const { inputType } = e as InputEvent;
     // xterm has sent the paste already, and lets the browser paste it as well.
-    if (inputType === 'insertFromPaste' || (borrowed && inputType === 'deleteByCut')) put('');
+    if (inputType === 'insertFromPaste' || (borrowed && inputType === 'deleteByCut')) startOver();
     else sendEdit();
   });
   before('compositionstart', (e) => {
@@ -201,11 +216,11 @@ export function bindSoftKeyboard(term: Terminal): SoftKeyboard | null {
   // A key xterm did handle, which it cancels: the field never heard of it.
   term.onKey(({ key }) => {
     const text = field.value;
-    if (borrowed) put('');
+    if (borrowed) startOver();
     else if (key !== DEL) lineChanged();
     else if (text.length > open) put(graphemes(text).slice(0, -1).join(''), open);
   });
 
-  put('');
+  startOver();
   return { lineChanged };
 }
