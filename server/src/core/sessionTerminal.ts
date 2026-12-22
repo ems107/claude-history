@@ -377,14 +377,10 @@ export class SessionTerminalService implements TranscriptWriter {
    * The conversation this session's terminal is on now. `/clear` and `/resume`
    * move the CLI to another one without ending the process, and the terminal
    * goes on being the first one's: only the pid file says where it went.
-   *
-   * One that was cleared and not written in since has nothing on disk yet, so
-   * the answer is still the session it was started with.
    */
   conversationOf(sessionId: string): string {
     const p = this.procs.get(sessionId);
-    const current = p && this.liveEntryOf(p)?.sessionId;
-    return current && this.hasConversation(current) ? current : sessionId;
+    return (p && this.liveEntryOf(p)?.sessionId) ?? sessionId;
   }
 
   private liveEntryOf(p: TerminalProcess) {
