@@ -1039,7 +1039,7 @@ export function TurnView({
       } else if (b.kind === 'text') {
         // The one place the code-block bar is turned on. It reaches the
         // subagent drawer too, which draws this same list over its transcript.
-        rendered.push(<Markdown key={i} text={b.text} codeBar />);
+        rendered.push(<Markdown key={i} text={b.text} codeBarFor={item.uuid} />);
         prose.push(b);
       }
     }

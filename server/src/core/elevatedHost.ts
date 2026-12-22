@@ -23,6 +23,7 @@ import {
   taskArguments,
   taskNameFor,
 } from '../util/elevatedTask.ts';
+import type { KillScope } from '../util/endPty.ts';
 import { createLogger } from './logger.ts';
 
 const log = createLogger('elevated');
@@ -239,7 +240,7 @@ export class ElevatedHost {
     id: string,
     file: string,
     args: string[],
-    options: { cwd: string; env: Record<string, string>; cols: number; rows: number },
+    options: { cwd: string; env: Record<string, string>; cols: number; rows: number; kill: KillScope },
   ): Promise<{ child: TerminalChild; host: string }> {
     const conn = await this.connection();
     if (this.children.has(id)) throw new Error('An elevated terminal is already running for this session.');

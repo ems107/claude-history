@@ -145,11 +145,13 @@ arriving, now true of a panel opening too.
   unlabelled glyphs down the side of a window is six things to learn and a
   tooltip to wait for.
 - **An item exists only when its panel has something in it** — the rule the six
-  buttons already followed. `Tokens` is the only one always there. A panel that
+  buttons already followed. `Tokens` and
+  `PowerShell` are always there, the second because it is where the first shell is
+  opened. A panel that
   stops existing cannot stay open (`useInspector` re-checks on every render), or
   a session whose last agent row went away with a re-parse would leave the
   inspector holding a title with nothing under it.
-- **Twelve panels, and `Plan` sits second** — right after `Tokens` and before the
+- **Thirteen panels, and `Plan` sits third** — after `Tokens` and `PowerShell`, before the
   three file ones, because a plan is what the session DECIDED and those are what
   it then touched. Its count is the remarks left on its plans rather than the
   plans themselves: the plans are why the button is there, the remarks are what
@@ -411,15 +413,22 @@ already animates that border for 2.5 s, so a deep link arriving would fight it.
 ## The bar on a code block
 
 A fenced block in an answer wears one: the language it is written in on the
-left, `⧉ Copy` on the right. **Fixed, not revealed on hover** — the one thing a
+left, `⧉ Copy` on the right, and `▶ Run` and `🛡 Run as administrator` before it
+when that language is PowerShell. **Fixed, not revealed on hover** — the one thing a
 code block can afford that a bubble's header row cannot, because the bar is its
 own strip and never covers the first line, and because a copy button nobody
 knows to hover for is a copy button nobody has. It is turned on for the
-assistant's own messages alone: `Markdown` takes a `codeBar` prop, `Turn` is the
+assistant's own messages alone: `Markdown` takes a `codeBarFor` prop, `Turn` is the
 only caller that passes it, and the other seven — a plan, a subagent's report, a
 compaction summary, the release notes, the Starred page — render exactly what
 they rendered before. No provider, no button, the contract `StarContext` states.
 
+- **`Run` runs on the first click and opens the PowerShell panel on it**, or says
+  there why it could not. It is drawn only under `RunCodeContext`, which the page
+  provides around the conversation and not around a subagent's transcript: the
+  folder a block runs in is read off its message, in the session's own file. The
+  shells themselves are in
+  [AI_RUNNING_CLAUDE.md](AI_RUNNING_CLAUDE.md#powershells-the-shells-of-a-session).
 - **The bar sits OUTSIDE the `<pre>`.** Two things follow from that and neither
   is cosmetic: the block's `textContent` is the code and nothing else, so what
   is copied needs no parsing and cannot drift from what is on screen; and the

@@ -80,8 +80,8 @@ export function DangerZone() {
           {stopped ? 'Stopping…' : 'Stop server'}
         </button>
         <p className="text-[11px] leading-relaxed text-[var(--text-dim)]">
-          Ends this server. It refuses while an update is being installed, and while the app is running Claude — each
-          of those would lose something that cannot be got back.
+          Ends this server. It refuses while an update is being installed, and while the app is running Claude or has a
+          PowerShell open — each of those would lose something that cannot be got back.
         </p>
       </Anchored>
 

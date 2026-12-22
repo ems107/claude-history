@@ -1,5 +1,5 @@
 import type { AppSettings, UsageResponse, UsageTrigger } from '@claude-history/shared';
-import { USAGE_TRIGGERS } from '@claude-history/shared';
+import { activeSessionsRefusal, USAGE_TRIGGERS } from '@claude-history/shared';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -158,6 +158,11 @@ export function registerSettingsRoutes(app: FastifyInstance, ctx: AppContext): v
       log.warn(`uninstall refused: Claude is ${uninstallBusy}`);
       return reply.code(409).send({ error: `Claude is ${uninstallBusy}. Wait for it to finish.` });
     }
+    const openShells = ctx.shells.running().length;
+    if (openShells > 0) {
+      log.warn(`uninstall refused: ${openShells} PowerShell(s) open`);
+      return reply.code(409).send({ error: activeSessionsRefusal('uninstall', 0, openShells) });
+    }
     const uninstallGit = refuseWhileGitBusy(ctx, 'uninstalling');
     if (uninstallGit) {
       log.warn(`uninstall refused: ${ctx.git.busyDescription}`);
@@ -215,7 +220,7 @@ export function registerSettingsRoutes(app: FastifyInstance, ctx: AppContext): v
     // because a refusal that cannot say what to close is a dead end.
     const stopActive = refuseWhileActive(ctx, 'stopServer');
     if (stopActive) {
-      log.warn(`stop refused: the app is running ${stopActive.activeSessions.length} session(s)`);
+      log.warn(`stop refused: ${stopActive.error}`);
       return reply.code(409).send(stopActive);
     }
     // Same shape of loss one step over: a repository left mid-rebase by the
@@ -273,7 +278,7 @@ export function registerSettingsRoutes(app: FastifyInstance, ctx: AppContext): v
     // and it does that to an idle one just as thoroughly as to one mid-answer.
     const restartActive = refuseWhileActive(ctx, 'restartServer');
     if (restartActive) {
-      log.warn(`restart refused: the app is running ${restartActive.activeSessions.length} session(s)`);
+      log.warn(`restart refused: ${restartActive.error}`);
       return reply.code(409).send(restartActive);
     }
     const restartGit = refuseWhileGitBusy(ctx, 'restarting the server');

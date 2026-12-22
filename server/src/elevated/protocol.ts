@@ -11,16 +11,19 @@
  * get right on the one channel where a parsing bug runs elevated.
  */
 
+import type { KillScope } from '../util/endPty.ts';
+
 /** What the server says to the host. */
 export type ServerToHost =
   | {
       t: 'spawn';
-      /** The session id — one terminal per session, so it is the key on both ends. */
+      /** The session id for a CLI, the shell's own id for a PowerShell. The key on both ends. */
       id: string;
       file: string;
       args: string[];
       cwd: string;
       env: Record<string, string>;
+      kill: KillScope;
       cols: number;
       rows: number;
     }
@@ -65,16 +68,44 @@ export const HANDOFF_FILE = 'handoff.json';
 /** Written by the host when it fails before it could say so on the socket. */
 export const HOST_ERROR_FILE = 'host-error.txt';
 
+const SHELL_FLAGS = ['-NoLogo', '-NoExit'];
+
 /**
- * The ONLY command line the host will run: `claude.exe` and one of the two
- * ways `sessionTerminal.ts` opens a session. Checked on the host, where the
- * rights are — the server is not trusted to have asked for nothing else.
+ * How a PowerShell is started, with a block to run or with an empty prompt.
+ *
+ * `-Command` in plain text and not `-EncodedCommand`, which is half of what
+ * Defender's heuristics block on sight (docs/AI_REMOTE_ACCESS.md). `-NoExit`
+ * leaves the prompt open once the block has run.
+ *
+ * The newline after the block is what makes node-pty quote it: it takes an
+ * argument that both starts and ends with `"` as quoted already, and Windows
+ * then splits it at every run of spaces.
+ */
+export function shellArgs(command: string | null): string[] {
+  return command === null ? SHELL_FLAGS : [...SHELL_FLAGS, '-Command', `${command}\n`];
+}
+
+const SHELL_NAMES = ['pwsh.exe', 'powershell.exe'];
+
+/**
+ * The ONLY two command lines the host will run: `claude.exe` in one of the two
+ * ways `sessionTerminal.ts` opens a session, and a PowerShell as `shellArgs`
+ * starts it. Checked on the host, where the rights are.
+ *
+ * With a shell among them this no longer limits WHAT can run as administrator —
+ * a prompt is typed into. It keeps the channel to the two programs the app has
+ * a terminal for, so a wrong path is refused rather than run.
  */
 const SESSION_ARG = /^--(resume|session-id)$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isAllowedSpawn(file: string, args: string[]): boolean {
-  const name = file.split(/[\\/]/).pop()?.toLowerCase();
+  const name = file.split(/[\\/]/).pop()?.toLowerCase() ?? '';
+  if (SHELL_NAMES.includes(name)) {
+    // The block itself, the last argument, can be anything.
+    const runsBlock = args.length === 4 && args[2] === '-Command';
+    return SHELL_FLAGS.every((flag, i) => args[i] === flag) && (args.length === 2 || runsBlock);
+  }
   return name === 'claude.exe' && args.length === 2 && SESSION_ARG.test(args[0]) && UUID.test(args[1]);
 }
 

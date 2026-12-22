@@ -16,10 +16,13 @@ const log = createLogger('server');
  * clears the way so the refused action can be tried again.
  */
 export function registerActiveSessionRoutes(app: FastifyInstance, ctx: AppContext): void {
-  app.get('/api/active-sessions', async (): Promise<ActiveSessionsResponse> => ({
+  const snapshot = (): ActiveSessionsResponse => ({
     sessions: activeAppSessions(ctx),
+    shells: ctx.shells.running(),
     max: ctx.index.getSettings().maxActiveSessions,
-  }));
+  });
+
+  app.get('/api/active-sessions', async () => snapshot());
 
   /**
    * Close every one of them. Not local-only: a signed-in remote browser can
@@ -28,11 +31,15 @@ export function registerActiveSessionRoutes(app: FastifyInstance, ctx: AppContex
    *
    * Answers with what is left, which is normally nothing — a CLI that refuses to
    * die is a fact the caller has to be able to see rather than a silent success.
+   *
+   * PowerShells go only when the refusal listed them: clearing the cache has no
+   * business ending a build.
    */
-  app.post('/api/active-sessions/close', async (): Promise<ActiveSessionsResponse> => {
+  app.post<{ Body?: { shells?: boolean } }>('/api/active-sessions/close', async (request): Promise<ActiveSessionsResponse> => {
     const before = activeAppSessions(ctx);
     log.info(`closing ${before.length} session(s) the app is running, asked from the UI`);
     await closeActiveAppSessions(ctx);
-    return { sessions: activeAppSessions(ctx), max: ctx.index.getSettings().maxActiveSessions };
+    if (request.body?.shells === true) ctx.shells.closeAll();
+    return snapshot();
   });
 }

@@ -13,6 +13,9 @@ import type { McpLogsResponse,
   ChatSendRequest,
   ChatStatusResponse,
   ElevatedTerminalsStatus,
+  SessionShellsResponse,
+  ShellInfo,
+  ShellOpenRequest,
   FileOpenRequest,
   FileOpenResponse,
   FileReadResponse,
@@ -108,6 +111,7 @@ export class ActiveSessionsError extends Error {
   constructor(
     message: string,
     readonly sessions: ActiveAppSession[],
+    readonly shells: ShellInfo[],
   ) {
     super(message);
     this.name = 'ActiveSessionsError';
@@ -119,10 +123,13 @@ export class ActiveSessionsError extends Error {
  * when the body carries a list, an ordinary Error otherwise. `activeSessions`
  * being present is the whole test — the server sends it nowhere else.
  */
-function refusal(res: Response, body: { error?: string; activeSessions?: ActiveAppSession[] }): Error {
+function refusal(
+  res: Response,
+  body: { error?: string; activeSessions?: ActiveAppSession[]; shells?: ShellInfo[] },
+): Error {
   const message = body.error ?? `${res.status} ${res.statusText}`;
   if (res.status === 409 && Array.isArray(body.activeSessions)) {
-    return new ActiveSessionsError(message, body.activeSessions);
+    return new ActiveSessionsError(message, body.activeSessions, body.shells ?? []);
   }
   return new Error(message);
 }
@@ -560,6 +567,24 @@ export const api = {
     if (!res.ok) throw new Error(payload.error ?? `${res.status} ${res.statusText}`);
     return payload;
   },
+  shells: (sessionId: string) => getJson<SessionShellsResponse>(`/api/sessions/${sessionId}/shells`),
+  openShell: async (sessionId: string, body: ShellOpenRequest) => {
+    const res = await fetch(`/api/sessions/${sessionId}/shells`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const payload = (await res.json()) as ShellInfo & { error?: string };
+    if (!res.ok) throw new Error(payload.error ?? `${res.status} ${res.statusText}`);
+    return payload as ShellInfo;
+  },
+  // Closing one that is already gone is not an error.
+  closeShell: async (id: string) => {
+    const res = await fetch(`/api/shells/${id}/close`, { method: 'POST' });
+    const payload = (await res.json()) as { ok?: boolean; error?: string };
+    if (!res.ok) throw new Error(payload.error ?? `${res.status} ${res.statusText}`);
+    return payload;
+  },
   terminalStatus: (id: string) => getJson<TerminalStatus>(`/api/sessions/${id}/terminal`),
   // Starting is a POST and not something the socket does, so a refusal arrives
   // as a sentence instead of as a socket that opens and closes again for
@@ -706,8 +731,12 @@ export const api = {
   /** What the app is running right now, and how many it is allowed. */
   activeSessions: () => getJson<ActiveSessionsResponse>('/api/active-sessions'),
   /** Close all of them, and say what is left. The dialog's way out of a refusal. */
-  closeActiveSessions: async () => {
-    const res = await fetch('/api/active-sessions/close', { method: 'POST' });
+  closeActiveSessions: async (shells: boolean) => {
+    const res = await fetch('/api/active-sessions/close', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shells }),
+    });
     const body = (await res.json().catch(() => ({}))) as ActiveSessionsResponse & { error?: string };
     if (!res.ok) throw new Error(body.error ?? `${res.status} ${res.statusText}`);
     return body;

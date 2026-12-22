@@ -13,6 +13,7 @@ import { GitUndoStore } from './core/gitUndo.ts';
 import { SearchService } from './core/search.ts';
 import { SessionChatService } from './core/sessionChat.ts';
 import { SessionTerminalService } from './core/sessionTerminal.ts';
+import { ShellService } from './core/shells.ts';
 import { startUpdateLogImport } from './core/updateLogImport.ts';
 import { UpdateService } from './core/updates.ts';
 import { UsageService } from './core/usage.ts';
@@ -61,6 +62,7 @@ async function main(): Promise<void> {
   const chat = new SessionChatService(config, index, () => index.getSettings());
   const elevated = new ElevatedHost(config, updates.install?.root ?? null);
   const terminals = new SessionTerminalService(config, index, chat, () => index.getSettings(), elevated);
+  const shells = new ShellService(index, chat, elevated);
   // After both halves it watches, and started below once the index has been
   // built — it seeds itself from what is already running.
   const notifications = new NotificationsService(config, index, chat);
@@ -78,6 +80,7 @@ async function main(): Promise<void> {
     autoReload,
     chat,
     terminals,
+    shells,
     elevated,
     notifications,
     readMarks,
@@ -95,6 +98,7 @@ async function main(): Promise<void> {
   // read already knows whether the feature works; a failure is recorded inside
   // and reported through `blockedReason`, never thrown.
   await terminals.start();
+  await shells.start();
   // One schtasks read, so the shield button knows from the first status read
   // whether this copy has its task. Never throws: an unreadable task is a state.
   await elevated.start();
@@ -102,6 +106,7 @@ async function main(): Promise<void> {
   // them; the logger runs this on every exit path there is.
   onShutdown(() => chat.shutdown());
   onShutdown(() => terminals.shutdown());
+  onShutdown(() => shells.closeAll());
   // After the terminals: closing the host's socket is what makes it kill
   // whatever is still running inside it.
   onShutdown(() => elevated.shutdown());

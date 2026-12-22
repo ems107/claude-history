@@ -1,19 +1,10 @@
-import type { TerminalClientMessage, TerminalStartRequest, TerminalStatus } from '@claude-history/shared';
+import type { TerminalStartRequest, TerminalStatus } from '@claude-history/shared';
 import { TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS } from '@claude-history/shared';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.ts';
-import { createLogger } from '../core/logger.ts';
 import { UUID_RE } from '../core/scanner.ts';
-import { isSameOrigin } from '../util/sameOrigin.ts';
-
-const log = createLogger('terminal');
-
-/**
- * A frame larger than this is not a keystroke and not a paste anyone made — it
- * is something wrong at the other end. Bounded so one socket cannot make the
- * server hold an arbitrary string.
- */
-const MAX_INPUT_BYTES = 64 * 1024;
+import { isAuthenticated } from './auth.ts';
+import { serveTerminalSocket } from '../util/terminalSocket.ts';
 
 export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext): void {
   /**
@@ -78,7 +69,7 @@ export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext): v
    * - the session hook in `app.ts` runs on an upgrade like on any other GET, so
    *   a remote browser without a cookie never gets here;
    * - the id is validated and must be one the index or a reservation knows;
-   * - **same-origin is checked HERE**, because the global hook deliberately
+   * - **same-origin is checked in `serveTerminalSocket`**, because the global hook deliberately
    *   exempts GET — a plain-HTTP page sends neither `Sec-Fetch-Site` nor
    *   `Origin` on an ordinary same-origin GET, so asking there would refuse our
    *   own reads. A WebSocket upgrade is different: a browser always sends
@@ -90,52 +81,8 @@ export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext): v
     { websocket: true },
     (socket, request) => {
       const { id } = request.params;
-      const close = (code: number, reason: string): void => {
-        try {
-          socket.send(JSON.stringify({ t: 'error', message: reason }));
-        } catch {
-          // Already gone.
-        }
-        socket.close(code, reason.slice(0, 120));
-      };
-
-      if (!isSameOrigin(request)) {
-        log.warn(`refused a cross-origin terminal socket for ${id}`, {
-          origin: request.headers.origin ?? null,
-        });
-        close(1008, 'Cross-origin requests are not allowed.');
-        return;
-      }
-      if (!UUID_RE.test(id) || missing(id)) {
-        close(1008, 'Session not found.');
-        return;
-      }
-
-      const detach = ctx.terminals.attach(id, {
-        sendBytes: (data) => {
-          if (socket.readyState === socket.OPEN) socket.send(data, { binary: true });
-        },
-        sendJson: (message) => {
-          if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
-        },
-      });
-
-      socket.on('message', (raw: Buffer) => {
-        if (raw.length > MAX_INPUT_BYTES) return;
-        let msg: TerminalClientMessage;
-        try {
-          msg = JSON.parse(raw.toString('utf8')) as TerminalClientMessage;
-        } catch {
-          return; // a frame we cannot read is a frame we ignore
-        }
-        if (msg.t === 'i' && typeof msg.d === 'string') ctx.terminals.write(id, msg.d);
-        else if (msg.t === 'r') ctx.terminals.resize(id, Number(msg.cols), Number(msg.rows));
-      });
-
-      // Detaching is NOT closing: the PTY outlives the browser on purpose, so a
-      // closed tab loses the view and nothing else.
-      socket.on('close', detach);
-      socket.on('error', detach);
+      const unknown = !UUID_RE.test(id) || missing(id) ? 'Session not found.' : null;
+      serveTerminalSocket(socket, request, ctx.terminals, id, unknown, () => isAuthenticated(ctx, request));
     },
   );
 }

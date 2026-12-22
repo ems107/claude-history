@@ -74,7 +74,7 @@ server/src/
   config.ts     data root / cache dir / logs dir / port resolution, dev-instance split
   core/         scanner → summarizer → cache → enricher → watcher, parser, index,
                 search · deepSearch · searchText, usage · autoReload,
-                sessionChat · sessionTerminal · writerGuard,
+                sessionChat · sessionTerminal · shells · terminalScreen · writerGuard,
                 gitService · gitRepos · gitParse · gitUndo,
                 updates · updateLogImport, logger · logReader, retention, bind
   routes/       the REST surface (shapes in shared/src/api.ts)
@@ -108,9 +108,9 @@ scripts/        package.mjs · release.mjs · git-fixture.mjs (the bench the GIT
 - **The reading half is ours; the Agent SDK is only used to run Claude.** → [Running Claude](docs/AI_RUNNING_CLAUDE.md)
 - **The composer is retired, and no time goes into it.** It was never really used: it is not maintained, it is turned off (`RETIRED_CHAT_UI_MODES`), and its code stays only in case it is ever wanted back. Do not fix it, extend it, test it or review Claude Code changes against it — a change that only reaches the composer is *not applicable*. → [Running Claude](docs/AI_RUNNING_CLAUDE.md#the-composer-is-retired)
 - **Only one thing may hold a session's transcript at a time** — the composer, an embedded terminal or a real terminal window — and every door asks `core/writerGuard.ts`, never its own memory. → [Running Claude](docs/AI_RUNNING_CLAUDE.md)
-- **Nothing that ends this server or changes how prompts are sent may run while the app is running Claude** — stop, restart, update, clear cache, restore userdata and the two chat settings all refuse while a CLI of ours is alive, **idle ones included**, and the 409 carries the list so the dialog can offer to close them. The four that END this process refuse for a second reason as well: a repository being written to, which nothing left running could finish. → [Running Claude](docs/AI_RUNNING_CLAUDE.md)
+- **Nothing that ends this server or changes how prompts are sent may run while the app is running Claude** — stop, restart, update, clear cache, restore userdata and the two chat settings all refuse while a CLI of ours is alive, **idle ones included**, and the 409 carries the list so the dialog can offer to close them. The ones that END this process also refuse while a PowerShell is open, and for one reason more: a repository being written to, which nothing left running could finish. → [Running Claude](docs/AI_RUNNING_CLAUDE.md)
 - **Every git process starts in `runGit()` and nowhere else.** The flags, the credential lockdown and the command panel's recording all live inside it, so a call site that assembles its own is invisible in the panel and can HANG for ever waiting for a password nobody can type. → [The GIT tab](docs/AI_GIT.md)
-- **The embedded terminal runs `claude.exe` with no shell around it**, and the pseudo-terminal belongs to the server rather than to the tab. **An elevated one is the same CLI with the elevated host as its parent** — started by a scheduled task with no prompt, running that command line and nothing else, and dying with the server's connection. → [Running Claude](docs/AI_RUNNING_CLAUDE.md)
+- **The embedded terminal runs `claude.exe` with no shell around it**, and the pseudo-terminal belongs to the server rather than to the tab. **A session's PowerShells are terminals of their own**, beside it and never around it. **An elevated one of either has the elevated host as its parent** — started by a scheduled task with no prompt, running those two programs and nothing else, and dying with the server's connection. → [Running Claude](docs/AI_RUNNING_CLAUDE.md)
 - **A session that never became a conversation is nobody's to leave running**, in either door: no transcript means no list, no search, no badge and no URL anyone has, so a CLI on one is closed a minute after the last browser leaves. Everything WITH a transcript keeps its own rule — the terminal no timeout, the composer the cache's hour. → [Running Claude](docs/AI_RUNNING_CLAUDE.md#a-session-that-never-became-a-conversation)
 - **Everything in `~/.claude` has an expiry date** (`cleanupPeriodDays`), fixtures included. → [Transcripts](docs/AI_TRANSCRIPTS.md)
 - **The installed release is never touched from here** — not its port, not its data folder, not its scheduled task. Everything this repo runs is the dev instance. → [Two instances](#two-instances-and-the-line-between-them)
@@ -123,4 +123,4 @@ scripts/        package.mjs · release.mjs · git-fixture.mjs (the bench the GIT
 
 ## Verifying a change
 
-There is no automated test suite: this is a personal tool and it is checked against real data. [docs/AI_TESTING.md](docs/AI_TESTING.md) holds the 77 checks, grouped by area and referenced by number from the other documents, plus the fixture survey — **the session ids used as fixtures expire**, so start there rather than trusting an id you read elsewhere.
+There is no automated test suite: this is a personal tool and it is checked against real data. [docs/AI_TESTING.md](docs/AI_TESTING.md) holds the 78 checks, grouped by area and referenced by number from the other documents, plus the fixture survey — **the session ids used as fixtures expire**, so start there rather than trusting an id you read elsewhere.

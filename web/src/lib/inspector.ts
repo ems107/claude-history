@@ -31,6 +31,7 @@ const INSPECTOR_DEFAULT = 400;
 
 export type PanelKey =
   | 'tokens'
+  | 'shells'
   | 'plan'
   | 'files'
   | 'revision'
@@ -68,6 +69,8 @@ export interface InspectorState {
   /** Only the panels this session HAS, in rail order. */
   items: PanelItem[];
   toggle: (key: PanelKey) => void;
+  /** Open it, whatever is open now. Never closes it, however often it is asked. */
+  show: (key: Exclude<PanelKey, 'agents'>) => void;
   close: () => void;
   startResize: (e: React.PointerEvent, max: number) => void;
   /**
@@ -84,6 +87,7 @@ function readWidth(): number {
 }
 
 export function useInspector({
+  shellCount,
   planCount,
   planUnsent,
   projectFolder,
@@ -103,6 +107,8 @@ export function useInspector({
   hasLineage,
   agents,
 }: {
+  /** The session's PowerShells, dead ones kept for their output included. */
+  shellCount: number;
   /**
    * How many plans this session submitted, plus the draft it has not submitted
    * yet. Whether the item exists at all, and a transcript fact except for that
@@ -237,6 +243,14 @@ export function useInspector({
     [agents],
   );
 
+  const show = useCallback(
+    (key: Exclude<PanelKey, 'agents'>) => {
+      if (agents.open) agents.close();
+      setLocal(key);
+    },
+    [agents],
+  );
+
   const close = useCallback(() => {
     if (agents.open) agents.close();
     setLocal(null);
@@ -269,6 +283,16 @@ export function useInspector({
 
         alert: 0,
         hint: 'What this session spent, per model, and how its context grew',
+      },
+      // Always there, empty or not, because this is where the first one is
+      // opened — the only panel that makes what it lists.
+      {
+        key: 'shells',
+        short: 'Shells',
+        title: 'PowerShell',
+        count: shellCount || null,
+        alert: 0,
+        hint: "PowerShells of this session: the ones a message's Run opened, and the ones you open here, in the folder it ran in",
       },
       // Before the file panels on purpose: a plan is what the session DECIDED,
       // and the three below it are what it then touched. `count` is the remarks
@@ -428,6 +452,7 @@ export function useInspector({
     ];
     return all.filter((p): p is PanelItem => p !== null);
   }, [
+    shellCount,
     planCount,
     planUnsent,
     projectFolder,
@@ -456,10 +481,11 @@ export function useInspector({
       width,
       items,
       toggle,
+      show,
       close,
       startResize,
       dragging,
     }),
-    [open, width, items, toggle, close, startResize, dragging],
+    [open, width, items, toggle, show, close, startResize, dragging],
   );
 }

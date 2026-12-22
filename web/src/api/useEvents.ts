@@ -98,6 +98,12 @@ export function useEvents(): void {
     };
 
     const es = new EventSource('/api/events');
+    // Also on every reconnection: what changed while the line was down is never
+    // sent again, and a shell that ended then would go on looking alive.
+    es.onopen = () => {
+      void queryClient.invalidateQueries({ queryKey: ['shells'] });
+      void queryClient.invalidateQueries({ queryKey: ['activeSessions'] });
+    };
     es.onmessage = (e) => {
       let event: ServerEvent;
       try {
@@ -211,6 +217,12 @@ export function useEvents(): void {
           void queryClient.invalidateQueries({ queryKey: ['chat', event.id] });
           burst(['sessions']);
           void queryClient.invalidateQueries({ queryKey: ['live'] });
+          break;
+        case 'shells-changed':
+          // Every session's: how many may be open is one limit for all of them.
+          void queryClient.invalidateQueries({ queryKey: ['shells'] });
+          // Which rows of the list wear the mark.
+          void queryClient.invalidateQueries({ queryKey: ['activeSessions'] });
           break;
         // Only the stars. Never `['session', id]`: the transcript did not
         // change, and re-parsing a multi-MB one to redraw a star would be the

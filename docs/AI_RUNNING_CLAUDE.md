@@ -1,6 +1,6 @@
 # Running Claude: usage, auto-reload, the composer and the embedded terminal
 
-**Load this when:** you touch `core/usage.ts`, `core/autoReload.ts`, `core/sessionChat.ts`, `core/sessionTerminal.ts`, `core/elevatedHost.ts`, `elevated/`, `core/writerGuard.ts`, the usage widget, the auto-reload panel, the composer or the terminal — i.e. anything that talks to Anthropic or spawns a `claude` process.
+**Load this when:** you touch `core/usage.ts`, `core/autoReload.ts`, `core/sessionChat.ts`, `core/sessionTerminal.ts`, `core/terminalScreen.ts`, `core/shells.ts`, `core/elevatedHost.ts`, `elevated/`, `core/writerGuard.ts`, the usage widget, the auto-reload panel, the composer or the terminal — i.e. anything that talks to Anthropic or spawns a `claude` process.
 
 ## The line between reading and running
 
@@ -24,7 +24,8 @@ The app has two halves and they are not the same kind of thing. **Everything tha
 - **A new session's id is minted here, and which of `sessionId` / `resume` applies is asked of the disk**, never remembered in a flag.
 - **A typed folder is the one path that comes from the request**, and it is validated rather than trusted.
 - **The embedded terminal runs `claude.exe` with no shell around it** — that is what keeps the pid guard honest and a remote browser no more powerful than the composer already makes it.
-- **An elevated terminal is the same terminal with a different parent**: `claude.exe` inside the elevated host, which runs that command line and nothing else and dies with the server's connection. Off until it is turned on, and turning it on is the only UAC prompt the feature ever shows.
+- **A PowerShell is a terminal of its own, never the parent of a CLI of ours** — it holds no transcript, and it can be opened as administrator only behind the same switch as an elevated CLI ([below](#powershells-the-shells-of-a-session)).
+- **An elevated terminal is the same terminal with a different parent**: the elevated host, which runs `claude.exe` on a session or a PowerShell, nothing else, and dies with the server's connection. Off until it is turned on, and turning it on is the only UAC prompt the feature ever shows.
 - **The pseudo-console is OURS and pinned**, like the Node runtime a release carries: `useConptyDll: true`, never the one the machine's Windows build happens to have.
 - **A pseudo-terminal belongs to the server, not to the tab.** Closing a browser detaches; it never kills anything.
 - **Except a session that never became a conversation, which nobody may leave running for ever** — one minute after the last browser leaves, in both doors, because there is no transcript, no cache and no page in the app that can reach it.
@@ -167,7 +168,7 @@ It clears itself, and that is the half worth writing down. Every reason behind i
 
 ## Nothing kills a CLI of ours from another page
 
-Six actions destroy a live `claude` this app started, and the page they are pressed from is never the page it is running on: **stopping** the server, **restarting** it, **installing an update**, **clearing the cache**, **restoring a copy of userdata**, and switching **`chatEnabled` / `chatMode`**. All six ask `util/appSessions.ts` first and answer **409** while the app is running anything at all.
+Six actions destroy a live `claude` this app started, and the page they are pressed from is never the page it is running on: **stopping** the server, **restarting** it, **installing an update**, **clearing the cache**, **restoring a copy of userdata**, and switching **`chatEnabled` / `chatMode`**. All six ask `util/appSessions.ts` first and answer **409** while the app is running anything at all. The three that END this process ask about its PowerShells too, which die with it, and so does **uninstalling**; the other three touch nothing a shell uses.
 
 **An idle session counts, and that is the whole rule.** The older guard (`busyWith`) asked only whether a turn was in flight, which reads as "silence is permission" — and silence is a session somebody left open, still holding its transcript, with up to an hour of prompt cache behind it. A terminal has no idle timeout at all, so under the old rule the commonest state of the commonest door was unguarded. `busyWith` survives for **uninstall** alone, which stops to ask a question nobody clicks through by accident.
 
@@ -336,7 +337,7 @@ The PTY's direct child is `claude.exe` itself — not `pwsh` with the CLI inside
 
 - **The environment is the composer's, exactly.** `cleanEnv()`, no profile, inherited from this server — which runs as the user in their own interactive logon session, because the release is a scheduled task and [deliberately not a service](AI_DISTRIBUTION.md). So Credential Manager, DPAPI and everything else a `git pull` needs work here for the same reason they already work in the composer. A PowerShell profile that adds to `PATH` would NOT be loaded; the composer has never loaded one either, and the `PATH`-at-logon snapshot in [AI_WINDOWS.md](AI_WINDOWS.md) bites both the same way.
 - **The pid we know IS the pid Claude Code registers.** `~/.claude/sessions/<pid>.json` carries the pid of the process the CLI runs as, so `ownsPid` works on the pid ConPTY hands back and the two-writers guard needed no new idea. With a shell in between, ours would be the shell's and Claude's a grandchild — a process-tree walk on every check, and a guard that gets that wrong blocks the app against itself.
-- **A signed-in remote browser gains nothing it did not have.** The composer already runs Claude with auto-approved tools in any indexed project ([Remote access](AI_REMOTE_ACCESS.md)); `claude.exe` with no shell around it is that and no more. A shell would have been strictly more, and that is the whole reason this is reachable remotely at all.
+- **A signed-in remote browser gains nothing it did not have.** The composer already runs Claude with auto-approved tools in any indexed project ([Remote access](AI_REMOTE_ACCESS.md)); `claude.exe` with no shell around it is that and no more. The [PowerShells](#powershells-the-shells-of-a-session) are a separate thing, and what they add is argued in Remote access.
 
 **Read `pty.pid` from the live getter, never from a snapshot.** ConPTY reports the child on `ready_datapipe`, about 100 ms after `spawn` returns; until then it is 0. Measured.
 
@@ -485,13 +486,13 @@ The slot at the foot of the conversation is shared with the composer, and everyt
 So `core/elevatedHost.ts` owns a task per instance (`util/elevatedTask.ts`, named by port like the firewall rule), registered from *Settings → Claude* behind the one prompt, and an **elevated host** (`server/src/elevated/host.ts`) that the task starts on the first elevated terminal:
 
 - **The host connects OUT, and nothing listens on its side.** The server opens a loopback listener on a port the OS picks, writes `{port, token}` to `<data folder>\elevated\handoff.json`, runs the task and waits. The host reads the file, deletes it, connects and presents the token; any other connection is closed on its first line, and the listener stops listening once the host is in. The task's arguments are fixed at registration, which is why a file is the handoff at all.
-- **It runs one command line**: `claude.exe` with `--resume <uuid>` or `--session-id <uuid>` (`isAllowedSpawn`, checked on the host, where the rights are). No shell, for the reason a terminal has none — the elevated channel is a CLI and not a way to run anything else as administrator.
-- **It dies with the connection.** The socket closing — the server stopped, restarted, killed outright — makes the host `taskkill /T /F` every tree it started and exit, so nothing elevated outlives the server that asked for it. With no terminal left it exits on its own after a minute. The server does no killing of its own on that side: `terminate()` is a message.
+- **It runs two programs** (`isAllowedSpawn`, checked on the host, where the rights are): `claude.exe` with `--resume <uuid>` or `--session-id <uuid>`, and PowerShell with the arguments `shellArgs` builds. It used to be the first alone. The second was added knowingly, and it adds less than it seems: the switch already let whoever signs in tell an elevated Claude to run any command.
+- **It dies with the connection.** The socket closing — the server stopped, restarted, killed outright — makes the host end every CLI with its tree and every PowerShell alone (`util/endPty.ts`), and exit, so no elevated terminal outlives the server that asked for it. With no terminal left it exits on its own after a minute. The server does no killing of its own on that side: `terminate()` is a message.
 - **Same account or nothing.** Approving the prompt with another administrator's credentials would register the task for THAT account, whose CLI would read and write another `~/.claude`, where `--resume` finds nothing. The hello carries the user and the home folder, and a mismatch is refused with the sentence that says how to fix it; so is a host that came up without a High token (`HighestAvailable` on a standard account).
 - **`Interactive`, not S4U**, so the elevated CLI has the user's Credential Manager and network credentials like the ordinary one — and a `wscript` wrapper (`installer/run-hidden.vbs`), because a console program a task starts in the session opens a console window.
 - **The environment is ours, sent over the wire.** A process the task starts gets a fresh logon's environment, not this server's, so `terminalEnv()` is computed here and travels in the `spawn` message — the elevated CLI sees exactly what an ordinary terminal's would.
 
-**`sessionTerminal.ts` did not learn a second kind of terminal.** It holds a `TerminalChild` — node-pty's `IPty` wrapped (`localChild`), or an `ElevatedChild` whose every call is a line on the socket — and the scrollback, the mode scanner, the replay, the sweep and the guard are one code path for both. Two things had to change to make that true:
+**`TerminalScreen` did not learn a second kind of terminal.** It holds a `TerminalChild` — node-pty's `IPty` wrapped (`localChild`), or an `ElevatedChild` whose every call is a line on the socket — and the scrollback, the mode scanner, the replay, the sweep and the guard are one code path for both. Two things had to change to make that true:
 
 - **Starting is asynchronous now**, so a session being started through the host counts as held (`starting`, in `holds()`) for the second or two that takes. An ordinary spawn is synchronous and never had a gap between the check and the process; this one does, and the composer or a second press would walk through it.
 - **Output can arrive before anybody listens.** The host's `spawned` and its first `data` lines can share one socket chunk, dispatched in one synchronous loop, while `open()` only reaches `onData` a microtask after `spawn()` resolves — so `ElevatedChild` buffers what arrives early. Those lines are the CLI's opening declarations (`?9001h`, `?2004h`, `?1049h`): losing them is Shift+Enter submitting and a paste arriving unbracketed, intermittently.
@@ -500,7 +501,21 @@ The guard needed nothing new: the host reports the real pid of `claude.exe`, whi
 
 **The task's state is cached, and read when it can have changed**: at startup, on turning it on or off, whenever Settings or `/new` asks (`GET /api/elevated-terminals` reads afresh), and when a start through it fails — a task deleted in Task Scheduler is found on the first attempt to use it. Not on the terminal status, which every open session polls; a `schtasks` per poll would be paid for by everyone who never switched this on. The task is `stale` when it exists but would start something else (a checkout that moved, a portable copy unpacked elsewhere) — a release points through `<root>\current\`, so an update never makes it stale.
 
-**What it costs, said plainly in the panel**: with it on, anybody who can sign in to the app can run Claude with administrator rights on this machine, and so can any program already running as the user — it is UAC switched off for whatever goes through this app. That is the feature as asked for, which is why it is off by default, turned on and off only at the machine, and named on the title bar of every terminal it starts. The start bar offers the shield only where it can work: a dead button on every session for a feature most people never turn on would be a second thing on a bar that says one.
+**What it costs, said plainly in the panel**: with it on, anybody who can sign in to the app can run any command with administrator rights on this machine, and so can any program already running as the user — it is UAC switched off for whatever goes through this app. That is the feature as asked for, which is why it is off by default, turned on and off only at the machine, and named on the title bar of every terminal it starts. The start bar offers the shield only where it can work: a dead button on every session for a feature most people never turn on would be a second thing on a bar that says one.
+
+### PowerShells: the shells of a session
+
+`core/shells.ts` runs any number of PowerShells per session, drawn in the rail's `PowerShell` panel. They are opened there, in the session's folder, or by `Run` on a PowerShell block of an answer ([The viewer](AI_VIEWER.md#the-bar-on-a-code-block)). The panel is reachable remotely like the embedded terminal, elevated ones included.
+
+They share the terminal's screen (`TerminalScreen` on the server, `useTerminalScreen` in the page: backlog, modes, reattach, resize, keys) and none of its rules about transcripts: a shell is not a `TranscriptWriter`, takes no session slot, blocks neither door, and nothing reaps it, because a build left running unwatched is an ordinary use of one.
+
+- **`Run` always opens a new one**, never types into an open one, which could be in the middle of something. It stays at its prompt when the block ends (`-NoExit`).
+- **A block runs in the folder its message was written in**, not in the session's: Claude moves, and a relative path in the block means where it was then. A folder that is gone is refused rather than replaced.
+- **Closing one ends the shell and not its tree.** What it opened with a window of its own — `start X.sln` — has to outlive it, as it outlives a console window. A program in the console goes with the console.
+- **An empty shell closes its tab when it ends with code 0**, which is a typed `exit`. One opened by `Run`, or one that failed, keeps its screen: it is the only place the result was written.
+- **The block's text is never logged**: it can carry a password.
+- **The server answers the pseudo-console's `ESC[c`** (`answerIdentity`). Unanswered, it held PowerShell back three seconds; left in the backlog, xterm answered it again on every reattach and `[?1;2c` appeared typed at the prompt.
+- **Shift+Enter is `SHIFT_ENTER_WIN32` here.** The pseudo-console is what asks for modifiers, not a CLI that reads kitty, and PSReadLine prints the kitty form as text.
 
 ### The native dependency
 
@@ -508,4 +523,4 @@ The guard needed nothing new: the host reports the real pid of `claude.exe`, whi
 
 ## Verify
 
-[AI_TESTING.md](AI_TESTING.md) — checks 8 (auto-reload), 19 (the composer, and the rules for testing it safely), 23 (plan mode round trip), 24 (answers written back), 37 (starting a session from the app), 38 (the embedded terminal, end to end), 55 (a session that never became a conversation, in both doors), 71 (an elevated terminal).
+[AI_TESTING.md](AI_TESTING.md) — checks 8 (auto-reload), 19 (the composer, and the rules for testing it safely), 23 (plan mode round trip), 24 (answers written back), 37 (starting a session from the app), 38 (the embedded terminal, end to end), 55 (a session that never became a conversation, in both doors), 71 (an elevated terminal), 78 (PowerShells).

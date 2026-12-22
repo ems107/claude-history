@@ -16,12 +16,7 @@ import { Anchored, Explain } from './controls.tsx';
  * button ([useHideLocalOnly]) — while the terminals themselves, once it is on,
  * start from anywhere.
  */
-export function ElevatedTerminalsPanel({
-  disabled,
-}: {
-  /** Turning it ON makes no sense while there is no terminal mode to use it in. */
-  disabled: boolean;
-}) {
+export function ElevatedTerminalsPanel() {
   const queryClient = useQueryClient();
   const hideLocal = useHideLocalOnly();
   const status = useQuery({ queryKey: ['elevated-terminals'], queryFn: api.elevatedTerminals });
@@ -52,7 +47,7 @@ export function ElevatedTerminalsPanel({
             'reading…'
           ) : s.state === 'on' ? (
             <span className="text-amber-400">
-              on — 🛡 starts the CLI with administrator rights, from this machine or any signed-in one
+              on — 🛡 starts Claude Code or a PowerShell with administrator rights, from this machine or any signed-in one
             </span>
           ) : s.state === 'off' ? (
             'off'
@@ -67,9 +62,7 @@ export function ElevatedTerminalsPanel({
           <button
             type="button"
             className={actionClass}
-            // Off is always allowed: a feature you can switch on and then not
-            // off again because another setting changed is a trap.
-            disabled={(disabled && s.state !== 'on') || toggle.isPending}
+            disabled={toggle.isPending}
             title="Windows will ask for administrator approval"
             onClick={() => toggle.mutate(s.state !== 'on')}
           >
@@ -85,18 +78,20 @@ export function ElevatedTerminalsPanel({
           that runs with the highest privileges. Registering it is the only time Windows asks; after that, the{' '}
           <span className="text-[var(--text)]">🛡 as administrator</span> button beside{' '}
           <em>Start an embedded terminal here</em> starts the task, and the task runs Claude Code elevated — with no
-          prompt, which is what lets it work from your phone.
+          prompt, which is what lets it work from your phone. A session's PowerShell panel, and{' '}
+          <span className="text-[var(--text)]">🛡 Run as administrator</span> on a PowerShell block, go through it too.
         </p>
         <p>
           <span className="text-[var(--text)]">That is the same as switching UAC off for whatever goes through this
           app.</span>{' '}
-          Anybody who can sign in to claude-history can then run Claude with administrator rights on this machine, and
-          so can any program already running as you. Leave it off unless you need it, and turn it off again when you
+          Anybody who can sign in to claude-history can then run any command with administrator rights on this machine,
+          and so can any program already running as you. Leave it off unless you need it, and turn it off again when you
           are done.
         </p>
         <p>
-          Only the Claude Code CLI is run that way, on a session — never a shell. The elevated CLIs belong to this server:
-          stopping or restarting it closes them all, and nothing elevated is left behind.
+          What is started that way belongs to this server: stopping or restarting it closes every elevated terminal. A
+          program with a window of its own that you opened from an elevated PowerShell stays open, as it would from any
+          console.
         </p>
       </Explain>
     </Anchored>

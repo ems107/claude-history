@@ -113,6 +113,14 @@ export const PANEL_ICONS: Record<PanelKey, () => import('react').ReactElement> =
       <path d="M8 12v2" />
     </svg>
   ),
+  // A prompt in a window: the only panel here that is typed into.
+  shells: () => (
+    <svg {...base}>
+      <rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.2" />
+      <path d="m4.5 6 2.2 2-2.2 2" />
+      <path d="M8.5 10.2h3" />
+    </svg>
+  ),
   // An arrow going out to a wall: what was SENT, and to something beyond the
   // session. Not an envelope — the Sent panel is about files handed over.
   requests: () => (

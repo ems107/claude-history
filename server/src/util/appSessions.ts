@@ -1,4 +1,4 @@
-import type { ActiveAppSession, ActiveSessionsRefusal, GuardedAction } from '@claude-history/shared';
+import type { ActiveAppSession, ActiveSessionsRefusal, GuardedAction, ShellInfo } from '@claude-history/shared';
 import { activeSessionsRefusal } from '@claude-history/shared';
 import type { AppContext } from '../context.ts';
 import { activeWriterSessions } from '../core/writerGuard.ts';
@@ -58,12 +58,22 @@ export function activeAppSessions(ctx: AppContext): ActiveAppSession[] {
  * An IDLE session counts. That is the whole change from the older guard, which
  * only refused while a turn was in flight: silence is not permission — it is a
  * session somebody left open, still holding its transcript.
+ *
+ * An open PowerShell counts too, but only for the three that end this process:
+ * nothing about the cache, userdata or the chat settings touches a shell.
  */
 export function refuseWhileActive(ctx: AppContext, action: GuardedAction): ActiveSessionsRefusal | null {
   const sessions = activeAppSessions(ctx);
-  if (sessions.length === 0) return null;
-  return { error: activeSessionsRefusal(action, sessions.length), activeSessions: sessions };
+  const shells: ShellInfo[] = ENDS_THE_SERVER.includes(action) ? ctx.shells.running() : [];
+  if (sessions.length === 0 && shells.length === 0) return null;
+  return {
+    error: activeSessionsRefusal(action, sessions.length, shells.length),
+    activeSessions: sessions,
+    shells,
+  };
 }
+
+const ENDS_THE_SERVER: GuardedAction[] = ['stopServer', 'restartServer', 'update'];
 
 /**
  * Close every one of them, in whichever door holds it. What the dialog's "close

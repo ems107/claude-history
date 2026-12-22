@@ -237,8 +237,8 @@ export function forgetGitExe(): void {
 
 /** Prefer PowerShell 7 (pwsh) — the user's default shell — over Windows PowerShell. */
 let shellPath: string | undefined;
-function findShell(): string {
-  shellPath ??= whichExe('pwsh') ?? 'powershell';
+export function findShell(): string {
+  shellPath ??= whichExe('pwsh') ?? 'powershell.exe';
   return shellPath;
 }
 
