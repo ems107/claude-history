@@ -13,44 +13,45 @@ function comparable(text: string): string {
   return text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
 }
 
+const FRONTMATTER = /^---[ \t]*\n(?:[\s\S]*?\n)?---[ \t]*(?:\n|$)/;
+const COMMENT = /<!--[\s\S]*?-->/g;
+/** Stands where a comment was: no text file holds one. */
+const HOLE = '\0';
+
+/** The blank lines around what was taken out, down to one. */
+const closeGaps = (text: string): string => text.replace(/\n(?:[ \t]*\n){2,}/g, '\n\n').trim();
+
 /**
- * A file without the parts Claude Code keeps from the model: its frontmatter,
- * and every HTML comment that starts a line of its own, with the blank lines
- * after it. One inside a line or inside a code block stays, as it does there.
+ * The file as Claude would have been given it: without its frontmatter, and
+ * without the HTML comments Claude Code keeps from the model.
+ *
+ * Which comments those are depends on where Markdown puts each one — inside a
+ * line, a list, a code block — so it is not worked out here: the ones it left in
+ * are there to be read in what was given, and the rest are the ones it took out.
  */
-function asGiven(text: string): string {
-  const lines = comparable(text)
-    .replace(/^---\n(?:[\s\S]*?\n)?---(?:\n|$)/, '')
-    .split('\n');
-  const out: string[] = [];
-  let fence: string | null = null;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (fence !== null) {
-      if (mark && mark[0] === fence[0] && mark.length >= fence.length && line.trim() === mark) fence = null;
-      out.push(line);
-      continue;
-    }
-    if (mark) fence = mark;
-    if (!/^ {0,3}<!--/.test(line)) {
-      out.push(line);
-      continue;
-    }
-    let end = i;
-    while (end < lines.length && !lines[end].includes('-->')) end++;
-    // Never closed: it is not a comment, and what follows is not part of one.
-    if (end === lines.length) {
-      out.push(line);
-      continue;
-    }
-    const after = lines[end].slice(lines[end].indexOf('-->') + 3);
-    if (after.trim() !== '') out.push(after);
-    while (end + 1 < lines.length && lines[end + 1].trim() === '') end++;
-    i = end;
-  }
-  return out.join('\n').trim();
+function asGiven(disk: string, given: string): string {
+  const kept = new Set(given.match(COMMENT));
+  return disk
+    .replace(FRONTMATTER, (front) => (given.startsWith(front.trim()) ? front : ''))
+    .replace(COMMENT, (comment) => (kept.has(comment) ? comment : HOLE))
+    .split('\n')
+    .filter((line) => !line.includes(HOLE) || line.replaceAll(HOLE, '').trim() !== '')
+    .join('\n')
+    .replaceAll(HOLE, '');
 }
+
+/**
+ * What a reader would call the text: no comments, no blank lines. Taking a
+ * comment out can take the blank line after it too, and one that is there twice
+ * can have been left in once, so neither says that anybody edited anything.
+ */
+const wording = (text: string): string =>
+  text
+    .replace(COMMENT, '')
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .filter((line) => line !== '')
+    .join('\n');
 
 /** What Claude Code writes under a memory index it cut short, in place of the rest. */
 const CUT_SHORT = /\n+> WARNING: MEMORY\.md is [^\n]*$/;
@@ -66,13 +67,13 @@ export function sinceLoaded(text: string, raw: string | null, disk: string): { b
     return before === after ? null : { before, after };
   }
   const given = comparable(text);
-  if (given === comparable(disk)) return null;
-  const before = given.replace(CUT_SHORT, '');
-  let after = asGiven(disk);
-  if (before !== given) {
-    // Only the part Claude was given can have changed for it.
-    if (after.startsWith(before)) return null;
-    after = after.split('\n').slice(0, before.split('\n').length).join('\n');
-  }
-  return before === after ? null : { before, after };
+  const now = comparable(disk);
+  if (given === now) return null;
+  const whole = given.replace(CUT_SHORT, '');
+  const before = closeGaps(whole);
+  let after = closeGaps(asGiven(now, given));
+  // Only the part Claude was given can have changed for it.
+  if (whole !== given) after = after.split('\n').slice(0, before.split('\n').length).join('\n').trim();
+  const seen: string[] = before.match(COMMENT) ?? [];
+  return wording(before) === wording(after) && seen.every((comment) => now.includes(comment)) ? null : { before, after };
 }

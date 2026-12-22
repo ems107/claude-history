@@ -104,12 +104,16 @@ function userText(o: RawLine): string {
 /** Slashes one way and case folded: calls spell a Windows path in every style there is. */
 const asPath = (s: string): string => s.replace(/\\+/g, '/').toLowerCase();
 
-/** Whether a call names that folder or something in it, and not another whose name merely starts the same. */
-function namesFolder(input: string, folder: string): boolean {
-  for (let at = input.indexOf(folder); at >= 0; at = input.indexOf(folder, at + 1)) {
-    const before = input[at - 1];
-    const after = input[at + folder.length];
-    if ((before === undefined || !/[\w.-]/.test(before)) && (after === undefined || !/[\w.-]/.test(after))) return true;
+/** The tools that load what applies to the file they are given, and nothing else in their input counts. */
+const FILE_TOOLS = new Set(['Read', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
+const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
+
+/** Whether a command names that folder or something in it, and not another whose name merely contains it. */
+function namesFolder(command: string, folder: string): boolean {
+  for (let at = command.indexOf(folder); at >= 0; at = command.indexOf(folder, at + 1)) {
+    const before = command[at - 1];
+    const after = command[at + folder.length];
+    if ((before === undefined || !/[\w./-]/.test(before)) && (after === undefined || !/[\w.-]/.test(after))) return true;
   }
   return false;
 }
@@ -139,29 +143,35 @@ function callTracker() {
         lines = [];
       }
     },
-    /** The call that names one of these folders, or the only one there was. Null when nothing says which. */
-    touching(folders: string[]): string | null {
+    /**
+     * The call that brought a file in: the first to open something in its
+     * folder, or a command naming the folder, or the only call there was. Null
+     * when nothing says which. A search naming it is none of these: here there
+     * was always a call that opened a file beside it.
+     */
+    broughtIn(file: string, displayPath: string | null): string | null {
       const calls = lines.flatMap((line) => {
         const o = safeParse(line);
         const content = isRec(o?.message) && Array.isArray(o.message.content) ? o.message.content : [];
         return content.filter(isRec).filter((b) => b.type === 'tool_use' && str(b.id));
       });
-      const naming = calls.filter((b) => {
-        const input = asPath(JSON.stringify(b.input ?? {}));
-        return folders.some((f) => namesFolder(input, f));
+      const folder = asPath(path.win32.dirname(file));
+      const opened = calls.find((b) => {
+        const input = isRec(b.input) ? b.input : {};
+        const target = str(input.file_path) ?? str(input.notebook_path);
+        return FILE_TOOLS.has(str(b.name) ?? '') && target !== null && asPath(target).startsWith(`${folder}/`);
       });
-      const call = naming[0] ?? (calls.length === 1 ? calls[0] : undefined);
+      // Absolute, as Git Bash has it, and from where the session is.
+      const relative = displayPath ? asPath(path.win32.dirname(displayPath)) : '.';
+      const spellings = [folder, folder.replace(/^([a-z]):\//, '/$1/'), ...(relative.startsWith('.') ? [] : [relative])];
+      const commands = calls.filter((b) => SHELL_TOOLS.has(str(b.name) ?? ''));
+      const commanded = spellings.flatMap((spelling) =>
+        commands.filter((b) => isRec(b.input) && namesFolder(asPath(str(b.input.command) ?? ''), spelling)),
+      );
+      const call = opened ?? commanded[0] ?? (calls.length === 1 ? calls[0] : undefined);
       return call ? str(call.id) : null;
     },
   };
-}
-
-/** The ways a call can spell the folder of a file: absolute, as Git Bash has it, and from where the session is. */
-function foldersOf(file: string, displayPath: string | null): string[] {
-  const absolute = asPath(path.win32.dirname(file));
-  const relative = displayPath ? asPath(path.win32.dirname(displayPath)) : '.';
-  const unixy = absolute.replace(/^([a-z]):\//, '/$1/');
-  return [absolute, unixy, ...(relative === '.' ? [] : [relative])];
 }
 
 async function readTranscript(filePath: string) {
@@ -244,7 +254,7 @@ async function readTranscript(filePath: string) {
       }
       case 'nested_memory': {
         const file = str(a.path);
-        const toolUseId = file ? calls.touching(foldersOf(file, str(a.displayPath))) : null;
+        const toolUseId = file ? calls.broughtIn(file, str(a.displayPath)) : null;
         loadFile(a.content, when, { at: when, toolUseId, uuid: null });
         break;
       }
