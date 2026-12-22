@@ -6,7 +6,7 @@ import '@xterm/xterm/css/xterm.css';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TerminalServerMessage } from '@claude-history/shared';
 import { ACCENT_EVENT } from '../../lib/appIdentity.ts';
-import { giveKeyboardRoom } from '../../lib/keyboardRoom.ts';
+import { bindSoftKeyboard, type SoftKeyboard } from '../../lib/softKeyboard.ts';
 import { getTerminalFontSize, stepTerminalFontSize, useTerminalFontSize } from '../../lib/terminalPrefs.ts';
 
 /**
@@ -164,6 +164,13 @@ function isKeystroke(data: string): boolean {
   if (data === '\u001b[I' || data === '\u001b[O') return false;
   return !data.startsWith('\u001b[<') && !data.startsWith('\u001b[M');
 }
+
+/**
+ * Can this move the program's cursor? A click can, and an arrow, which is also
+ * what xterm turns the wheel into for a full-screen program that asked for no
+ * mouse. A wheel or a move reported as such cannot.
+ */
+const movesCursor = (data: string): boolean => /^\u001b(?:\[<\d;|[[O][A-D])/.test(data);
 
 /**
  * What the armed modifiers turn the next keystroke into.
@@ -397,6 +404,7 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const softKeyboardRef = useRef<SoftKeyboard | null>(null);
   /**
    * The size of the type, which is NOT a panel's to keep.
    *
@@ -526,7 +534,7 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
       ime.setAttribute('autocomplete', 'off');
       // By pointer and not by `mobile`, which is a width: a tablet, or a phone on
       // its side, is above that line and types on the same keyboard.
-      if (window.matchMedia('(pointer: coarse)').matches) giveKeyboardRoom(ime);
+      if (window.matchMedia('(pointer: coarse)').matches) softKeyboardRef.current = bindSoftKeyboard(term);
     }
     // AFTER `open`, which is a requirement of the addon and not a preference.
     //
@@ -582,6 +590,7 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
+      softKeyboardRef.current = null;
     };
   }, [active]);
 
@@ -803,8 +812,12 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
         modsRef.current = NO_MODS;
         setMods(NO_MODS);
         out = applyMods(data, armed, enhancedKeysRef.current ? shiftEnter : null);
+        if (out !== data) softKeyboardRef.current?.lineChanged();
       }
+      if (movesCursor(data)) softKeyboardRef.current?.lineChanged();
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ t: 'i', d: out }));
+      // Lost, while the on-screen keyboard counts it as typed.
+      else softKeyboardRef.current?.lineChanged();
     });
     /**
      * Shift+Enter, which is a newline in the CLI and was sending the prompt.
@@ -863,6 +876,7 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
         }
         if (socket.readyState === WebSocket.OPEN) {
           socket.send(JSON.stringify({ t: 'i', d: shiftEnter }));
+          softKeyboardRef.current?.lineChanged();
         }
       }
       // FALSE FOR THE KEYPRESS TOO, and that line is the fix.
@@ -948,6 +962,11 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
     window.addEventListener(ACCENT_EVENT, apply);
     return () => window.removeEventListener(ACCENT_EVENT, apply);
   }, []);
+  /** A key of the bar's, or a paste: everything sent that was not typed. */
+  const send = useCallback((data: string) => {
+    termRef.current?.input(data);
+    softKeyboardRef.current?.lineChanged();
+  }, []);
   /**
    * A step up or down, and the keys go back to the CLI.
    *
@@ -968,5 +987,5 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
     observer.observe(host);
     return () => observer.disconnect();
   }, [active, refit]);
-  return { hostRef, termRef, focusOnOpen, refit, mods, armMod, fontSize, zoomBy };
+  return { hostRef, termRef, focusOnOpen, refit, mods, armMod, fontSize, zoomBy, send };
 }

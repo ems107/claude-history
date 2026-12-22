@@ -145,7 +145,7 @@ function ShellView({
   const [lineError, setLineError] = useState<string | null>(null);
   const leaveFull = useCallback(() => setFull(false), []);
   useBackDismiss(full, leaveFull);
-  const { hostRef, termRef, mods, armMod, fontSize, zoomBy } = useTerminalScreen({
+  const { hostRef, termRef, mods, armMod, fontSize, zoomBy, send } = useTerminalScreen({
     active: true,
     path: `/api/shells/${shell.id}/ws`,
     mobile,
@@ -227,7 +227,7 @@ function ShellView({
       <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden px-1 py-0.5" />
       {mobile && shell.running && !pasting && (
         <TerminalKeys
-          onKey={(data) => termRef.current?.input(data)}
+          onKey={send}
           mods={mods}
           onMod={armMod}
           onPaste={() => setPasting(true)}

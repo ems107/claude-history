@@ -214,7 +214,7 @@ export function SessionTerminal({
   const exit = status.data?.exit ?? null;
   const cwd = status.data?.cwd ?? null;
 
-  const { hostRef, termRef, focusOnOpen, refit, mods, armMod, fontSize, zoomBy } = useTerminalScreen({
+  const { hostRef, termRef, focusOnOpen, refit, mods, armMod, fontSize, zoomBy, send } = useTerminalScreen({
     active: open,
     path: `/api/sessions/${sessionId}/terminal/ws`,
     mobile,
@@ -869,7 +869,7 @@ export function SessionTerminal({
           the on-screen keyboard rather than behind it. */}
       {mobile && !minimised && !pasting && (
         <TerminalKeys
-          onKey={(data) => termRef.current?.input(data)}
+          onKey={send}
           mods={mods}
           onMod={armMod}
           onPaste={() => setPasting(true)}
@@ -880,10 +880,10 @@ export function SessionTerminal({
           onCancel={() => setPasting(false)}
           onSend={(text) => {
             setPasting(false);
-            // Through `input()` like every other key, so it takes the same path
+            // Through `send` like every key of the bar, so it takes the same path
             // up the socket. Not through xterm's `paste()`, which would wrap it
             // in bracketed-paste markers a second time.
-            termRef.current?.input(text);
+            send(text);
             termRef.current?.focus();
           }}
         />
