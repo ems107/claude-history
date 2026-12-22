@@ -1,6 +1,6 @@
 import type { ShellInfo, ShellOpenRequest } from '@claude-history/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './client.ts';
 
 export interface ShellsState {
@@ -25,7 +25,10 @@ export function useShells(sessionId: string): ShellsState {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [justOpened, setJustOpened] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The page is not remounted between sessions.
+  // The page is not remounted between sessions, so an answer can arrive with
+  // another one on screen — an elevated shell takes seconds to open.
+  const onScreen = useRef(sessionId);
+  onScreen.current = sessionId;
   useEffect(() => {
     setSelectedId(null);
     setJustOpened(null);
@@ -36,21 +39,31 @@ export function useShells(sessionId: string): ShellsState {
     () => queryClient.invalidateQueries({ queryKey: ['shells', sessionId] }),
     [queryClient, sessionId],
   );
-  const { mutate: open, isPending } = useMutation({
-    mutationFn: (shell: ShellOpenRequest) => api.openShell(sessionId, shell),
+  const opening = useMutation({
+    mutationFn: (asked: { sessionId: string; shell: ShellOpenRequest }) => api.openShell(asked.sessionId, asked.shell),
     onMutate: () => setError(null),
     onSuccess: async (shell) => {
-      await refresh();
+      await queryClient.invalidateQueries({ queryKey: ['shells', shell.sessionId] });
+      if (onScreen.current !== shell.sessionId) return;
       setSelectedId(shell.id);
       setJustOpened(shell.id);
     },
-    onError: (err: Error) => setError(err.message),
+    onError: (err: Error, asked) => {
+      if (onScreen.current === asked.sessionId) setError(err.message);
+    },
   });
-  const { mutate: close } = useMutation({
-    mutationFn: (id: string) => api.closeShell(id),
+  const { mutate: requestShell } = opening;
+  const open = useCallback(
+    (shell: ShellOpenRequest) => requestShell({ sessionId, shell }),
+    [requestShell, sessionId],
+  );
+  const { mutate: requestClose } = useMutation({
+    mutationFn: (asked: { sessionId: string; id: string }) => api.closeShell(asked.id),
     onMutate: () => setError(null),
-    onSuccess: refresh,
-    onError: (err: Error) => setError(err.message),
+    onSuccess: (_answer, asked) => queryClient.invalidateQueries({ queryKey: ['shells', asked.sessionId] }),
+    onError: (err: Error, asked) => {
+      if (onScreen.current === asked.sessionId) setError(err.message);
+    },
   });
 
   const shells = query.data?.shells ?? [];
@@ -67,8 +80,8 @@ export function useShells(sessionId: string): ShellsState {
     selected,
     select: setSelectedId,
     open,
-    opening: isPending,
-    close,
+    opening: opening.isPending && opening.variables.sessionId === sessionId,
+    close: (id) => requestClose({ sessionId, id }),
     error,
     refresh: () => void refresh(),
     justOpened,

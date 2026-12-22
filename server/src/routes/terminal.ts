@@ -3,6 +3,7 @@ import { TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS } from '@claude-history/shared';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.ts';
 import { UUID_RE } from '../core/scanner.ts';
+import { isAuthenticated } from './auth.ts';
 import { serveTerminalSocket } from '../util/terminalSocket.ts';
 
 export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext): void {
@@ -81,7 +82,7 @@ export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext): v
     (socket, request) => {
       const { id } = request.params;
       const unknown = !UUID_RE.test(id) || missing(id) ? 'Session not found.' : null;
-      serveTerminalSocket(socket, request, ctx.terminals, id, unknown);
+      serveTerminalSocket(socket, request, ctx.terminals, id, unknown, () => isAuthenticated(ctx, request));
     },
   );
 }

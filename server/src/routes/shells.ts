@@ -2,6 +2,7 @@ import type { SessionShellsResponse, ShellInfo, ShellOpenRequest } from '@claude
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.ts';
 import { UUID_RE } from '../core/scanner.ts';
+import { isAuthenticated } from './auth.ts';
 import { serveTerminalSocket } from '../util/terminalSocket.ts';
 
 /**
@@ -60,6 +61,7 @@ export function registerShellRoutes(app: FastifyInstance, ctx: AppContext): void
 
   app.get<{ Params: { shellId: string } }>('/api/shells/:shellId/ws', { websocket: true }, (socket, request) => {
     const { shellId } = request.params;
-    serveTerminalSocket(socket, request, ctx.shells, shellId, ctx.shells.has(shellId) ? null : 'This PowerShell is no longer open.');
+    const unknown = ctx.shells.has(shellId) ? null : 'This PowerShell is no longer open.';
+    serveTerminalSocket(socket, request, ctx.shells, shellId, unknown, () => isAuthenticated(ctx, request));
   });
 }

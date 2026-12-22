@@ -26,6 +26,10 @@ interface TerminalHost {
  *
  * `unknown` is why there is nothing to attach to, or null. It is closed with
  * 1008 like a cross-origin request, which is what stops the browser retrying.
+ *
+ * `allowed` is asked for every frame in both directions and not only at the
+ * upgrade: a socket stays open for hours, and signing every device out has to
+ * reach the one with a terminal already on its screen.
  */
 export function serveTerminalSocket(
   socket: WebSocket,
@@ -33,6 +37,7 @@ export function serveTerminalSocket(
   host: TerminalHost,
   id: string,
   unknown: string | null,
+  allowed: () => boolean,
 ): void {
   const refuse = (reason: string): void => {
     try {
@@ -53,17 +58,25 @@ export function serveTerminalSocket(
     return;
   }
 
+  const usable = (): boolean => {
+    if (socket.readyState !== socket.OPEN) return false;
+    if (allowed()) return true;
+    log.warn(`cut off a terminal socket for ${id}: its browser is no longer signed in`);
+    refuse('Sign in again to use this terminal.');
+    return false;
+  };
+
   const detach = host.attach(id, {
     sendBytes: (data) => {
-      if (socket.readyState === socket.OPEN) socket.send(data, { binary: true });
+      if (usable()) socket.send(data, { binary: true });
     },
     sendJson: (message) => {
-      if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
+      if (usable()) socket.send(JSON.stringify(message));
     },
   });
 
   socket.on('message', (raw: Buffer) => {
-    if (raw.length > MAX_INPUT_BYTES) return;
+    if (raw.length > MAX_INPUT_BYTES || !usable()) return;
     let msg: TerminalClientMessage;
     try {
       msg = JSON.parse(raw.toString('utf8')) as TerminalClientMessage;
