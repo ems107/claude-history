@@ -1257,6 +1257,7 @@ The bar under it is **Sessions · Stats · New · Git · More**, with no Setting
 - **Over it**: the header's menus, a phone's ⋮ sheet and the panel it opens (`document.elementFromPoint`), and Back closes them one at a time, the terminal last, leaving no marker (`history.state.chSheet`). Hide it with the footer after opening and closing a panel: no marker either.
 - **It gives way**: open Find, go to the next match with Find already open, or press *go to message* in a panel, and the conversation must be on screen. A maximised PowerShell does the same. Opening a subagent asks for nothing in the conversation, so the terminal stays.
 - **What is above it works**: rename the session from the ⋮ at 360 × 640, make the window 360 × 330, which is the keyboard coming up, and the box must still be on screen. With the focus on the rail and no panel open, Escape must not leave the session.
+- **Nothing moves under a press.** At 850 × 420, maximised and typing, hold the button down 120 ms: one click on *Files* must open it, and one in the terminal with the header showing must report the same row in its `ESC [ <0;…M` and its `ESC [ <0;…m`.
 - Maximise a PowerShell from the *Shells* panel: up to the rail, and back to its own width.
 - On a phone turned on its side it stays full, Back puts it away, and upright again it is full or away as it was left.
 

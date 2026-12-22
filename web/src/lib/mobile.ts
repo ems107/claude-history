@@ -57,13 +57,30 @@ export function useTerminalNeedsRoom(): boolean {
   const landscape = useMedia('(orientation: landscape)');
   const [focused, setFocused] = useState(false);
   useEffect(() => {
-    const update = () => setFocused(!!document.activeElement?.closest('[data-terminal]'));
+    // Never with the button down: the header moves everything under it, and the
+    // press would end on another line of the terminal, or on another button.
+    let pressed = false;
+    const update = () => {
+      if (!pressed) setFocused(!!document.activeElement?.closest('[data-terminal]'));
+    };
+    const onPress = () => {
+      pressed = true;
+    };
+    // A task later, which is after the click.
+    const onRelease = () => {
+      pressed = false;
+      setTimeout(update, 0);
+    };
     // As in [useIsTyping]: read once the next element has the focus.
     const onOut = () => requestAnimationFrame(update);
+    window.addEventListener('mousedown', onPress, true);
+    window.addEventListener('mouseup', onRelease, true);
     document.addEventListener('focusin', update);
     document.addEventListener('focusout', onOut);
     update();
     return () => {
+      window.removeEventListener('mousedown', onPress, true);
+      window.removeEventListener('mouseup', onRelease, true);
       document.removeEventListener('focusin', update);
       document.removeEventListener('focusout', onOut);
     };
