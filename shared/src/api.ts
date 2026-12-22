@@ -649,17 +649,20 @@ export interface LoadedInstruction {
   type: string;
   /** The text Claude was given, whole — the last one, where the file changed during the session. */
   text: string;
+  /** The file as it was read, where the transcript kept it because Claude was given something else. */
+  raw: string | null;
   /** When that text was loaded. */
   since: string | null;
   /** How many times the session was given a different text for it than it had. */
   changes: number;
   /**
-   * What brought it in, for a file of a subfolder that Claude Code loads when
-   * something in that folder is touched. Null for the ones loaded at the start.
+   * What brought it in, for a file Claude Code loads when something it applies
+   * to is touched: a subfolder's CLAUDE.md, a rule with paths. Null for the ones
+   * loaded at the start, and with no place in it where nothing says which call it was.
    */
   trigger: LoadedUse | null;
   withdrawn: Withdrawn;
-  /** The file today against the text above, line endings and outer blanks aside. */
+  /** The file today against what was loaded (`sinceLoaded`). */
   disk: 'same' | 'changed' | 'gone' | 'unreadable';
 }
 
@@ -683,7 +686,7 @@ export interface LoadedSkill {
    * What the origin rests on. The transcript lists NAMES, so for a skill nobody
    * used it is worked out from today's disk:
    *
-   * - `recorded`: the transcript says it, because the skill was used
+   * - `recorded`: the transcript says it, as it does for most skills that were used
    * - `matched`: a file of that name holds the description that was offered
    * - `named`: a file has that name, and its description differs or was not listed
    * - `assumed`: no file anywhere — a bare name is then taken for one Claude Code
@@ -726,7 +729,7 @@ export interface LoadedContextResponse {
   /** In the order Claude was given them. */
   instructions: LoadedInstruction[];
   skills: LoadedSkill[];
-  /** Characters of the skill list itself, as last sent whole. */
+  /** Characters of the list, counting each skill still on it once, as it was last worded. */
   skillListChars: number;
   agents: LoadedAgent[];
   serverInstructions: LoadedServerInstructions[];

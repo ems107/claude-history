@@ -145,6 +145,7 @@ async function skillFiles(cwd: string, dataRoot: string): Promise<Map<string, Sk
       // `name~g3` is the third generation of `name`, not another plugin.
       const plugin = dir.replace(/~g\d+$/, '');
       await addAll(path.join(syncedPlugins, account, dir, 'skills'), `${plugin}:`, 'plugin', plugin);
+      await addCommands(path.join(syncedPlugins, account, dir, 'commands'), `${plugin}:`, 'plugin', plugin);
     }
   }
   for (const { plugin, installPath } of await installedPlugins(dataRoot)) {
@@ -199,6 +200,9 @@ const inside = (child: string, parent: string): boolean => {
 
 function recordedOrigin(name: string, recorded: RecordedSkill, dataRoot: string): Origin | null {
   const { folder, kind } = recorded;
+  // That it ran is all there is, and a prefix is no evidence: a command in a
+  // subfolder has one too. The disk knows better.
+  if (!folder && !kind) return null;
   const plugin = name.includes(':') ? name.slice(0, name.indexOf(':')) : null;
   const project = folder ? /^(.*)[\\/]\.claude[\\/]skills[\\/]/i.exec(folder)?.[1] : undefined;
   let origin: SkillOrigin | null = null;
@@ -209,6 +213,7 @@ function recordedOrigin(name: string, recorded: RecordedSkill, dataRoot: string)
     else if (inside(folder, path.join(dataRoot, 'plugins'))) origin = 'plugin';
     else if (inside(folder, path.join(dataRoot, 'skills'))) origin = 'user';
   }
+  if (plugin === SYNCED_PREFIX) origin ??= 'claude-ai';
   origin ??= (kind && KIND_ORIGIN[kind]) || (project ? 'project' : plugin ? 'plugin' : null);
   if (!origin) return null;
   return {

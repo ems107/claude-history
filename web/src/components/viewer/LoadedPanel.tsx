@@ -7,7 +7,7 @@ import type {
   SkillOrigin,
   Turn,
 } from '@claude-history/shared';
-import { CHARS_PER_TOKEN, comparableInstructions } from '@claude-history/shared';
+import { CHARS_PER_TOKEN, sinceLoaded } from '@claude-history/shared';
 import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, useMemo, useState } from 'react';
 import { api } from '../../api/client.ts';
@@ -76,7 +76,7 @@ function originLabel(skill: LoadedSkill, projectPath: string): string {
 function evidenceText(skill: LoadedSkill): string {
   switch (skill.evidence) {
     case 'recorded':
-      return 'Recorded in the transcript, because the skill was used.';
+      return 'Recorded in the transcript.';
     case 'matched':
       return 'Found on disk now, with the description it was offered with.';
     case 'named':
@@ -147,8 +147,8 @@ function DiffSince({ sessionId, file }: { sessionId: string; file: LoadedInstruc
   const now = useQuery({ queryKey: ['file', sessionId, file.path], queryFn: () => api.fileRead(sessionId, file.path) });
   const diff = useMemo(() => {
     if (now.data?.text == null || now.data.truncated) return null;
-    const recorded = lineDiff(file.path, comparableInstructions(file.text), comparableInstructions(now.data.text));
-    return toGitFileDiff(recorded, file.path);
+    const texts = sinceLoaded(file.text, file.raw, now.data.text);
+    return texts ? toGitFileDiff(lineDiff(file.path, texts.before, texts.after), file.path) : 'same';
   }, [now.data, file]);
   if (now.isPending) return <p className="text-[11px] text-[var(--text-dim)]">Reading the file…</p>;
   if (!diff) {
@@ -158,6 +158,8 @@ function DiffSince({ sessionId, file }: { sessionId: string; file: LoadedInstruc
       </p>
     );
   }
+  // Put back since the panel was read.
+  if (diff === 'same') return <p className="text-[11px] text-[var(--text-dim)]">The file says the same again.</p>;
   return (
     <>
       <p className="mb-1 text-[11px] text-[var(--text-dim)] tabular-nums">
@@ -221,7 +223,7 @@ function InstructionRow({
           <button
             type="button"
             onClick={() => onGoTo(trigger[0])}
-            title="Go to the call that touched its folder"
+            title="Go to the call that brought it in"
             className="shrink-0 cursor-pointer rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] hover:border-[var(--text-dim)] hover:text-[var(--text)] max-md:min-h-10 max-md:px-3"
           >
             ↓ here
@@ -483,7 +485,7 @@ export function LoadedPanel({
         <div className="space-y-1">{atStart.map(fileRow)}</div>
         {onTheWay.length > 0 && (
           <>
-            <p className="mt-2.5 mb-1 text-[11px] text-[var(--text-dim)]">Picked up on the way, when their folder was touched</p>
+            <p className="mt-2.5 mb-1 text-[11px] text-[var(--text-dim)]">Picked up on the way, when something they apply to was touched</p>
             <div className="space-y-1">{onTheWay.map(fileRow)}</div>
           </>
         )}

@@ -1,13 +1,13 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import {
-  comparableInstructions,
   type LoadedAgent,
   type LoadedContextResponse,
   type LoadedInstruction,
   type LoadedServerInstructions,
   type LoadedSkill,
   type LoadedUse,
+  sinceLoaded,
 } from '@claude-history/shared';
 import { isRec, type RawLine, replayFilter, safeParse, str, streamLines } from './jsonl.ts';
 import { createLogger } from './logger.ts';
@@ -51,10 +51,17 @@ const WANTED = [
   '"content":"<command-',
 ];
 const BASE_DIRECTORY = 'Base directory for this skill: ';
-const RESULT_ID = '"tool_use_id":"';
 
 interface Skill extends Omit<LoadedSkill, 'origin' | 'source' | 'evidence' | 'folders'> {
   recorded: RecordedSkill | null;
+  /** Of its entry on the list, as last worded. */
+  chars: number;
+}
+
+interface SkillEntry {
+  alias: string | null;
+  description: string | null;
+  chars: number;
 }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
@@ -64,7 +71,7 @@ const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is
  * it is what tells an entry from a line of a description that happens to start
  * with a dash — `claude-api`'s has several.
  */
-export function skillEntries(content: string, names: string[]): Map<string, { alias: string | null; description: string | null }> {
+function skillEntries(content: string, names: string[]): Map<string, SkillEntry> {
   const starts: Array<{ name: string; at: number; body: number }> = [];
   let from = 0;
   for (const name of names) {
@@ -78,11 +85,11 @@ export function skillEntries(content: string, names: string[]): Map<string, { al
       break;
     }
   }
-  const out = new Map<string, { alias: string | null; description: string | null }>();
-  starts.forEach(({ name, body }, i) => {
-    const text = content.slice(body, starts[i + 1]?.at ?? content.length);
-    const m = /^(?: \(([^)\n]+)\))?(?::\s*([\s\S]*))?/.exec(text);
-    out.set(name, { alias: m?.[1] ?? null, description: m?.[2]?.trim() || null });
+  const out = new Map<string, SkillEntry>();
+  starts.forEach(({ name, at, body }, i) => {
+    const end = starts[i + 1]?.at ?? content.length;
+    const m = /^(?: \(([^)\n]+)\))?(?::\s*([\s\S]*))?/.exec(content.slice(body, end));
+    out.set(name, { alias: m?.[1] ?? null, description: m?.[2]?.trim() || null, chars: end - at });
   });
   return out;
 }
@@ -94,13 +101,75 @@ function userText(o: RawLine): string {
   return content.map((b) => (isRec(b) && b.type === 'text' ? (str(b.text) ?? '') : '')).join('\n');
 }
 
+/** Slashes one way and case folded: calls spell a Windows path in every style there is. */
+const asPath = (s: string): string => s.replace(/\\+/g, '/').toLowerCase();
+
+/** Whether a call names that folder or something in it, and not another whose name merely starts the same. */
+function namesFolder(input: string, folder: string): boolean {
+  for (let at = input.indexOf(folder); at >= 0; at = input.indexOf(folder, at + 1)) {
+    const before = input[at - 1];
+    const after = input[at + folder.length];
+    if ((before === undefined || !/[\w.-]/.test(before)) && (after === undefined || !/[\w.-]/.test(after))) return true;
+  }
+  return false;
+}
+
+/**
+ * The calls of the reply being answered, which is where whatever loaded a file
+ * on the way has to be. Kept unparsed: only a `nested_memory` line looks at
+ * them, and most replies are never followed by one.
+ *
+ * By reply and not by "since the last result", because calls run while the rest
+ * of the reply is still arriving: their results land between its lines, and the
+ * files that all of them brought in are written together after the last.
+ */
+function callTracker() {
+  let reply: string | null = null;
+  let lines: string[] = [];
+  return {
+    line(line: string): void {
+      if (line.includes('"type":"assistant"')) {
+        const id = /"id":"(msg_[^"]+)"/.exec(line)?.[1] ?? null;
+        if (id === null || id !== reply) lines = [];
+        reply = id;
+        if (line.includes('"type":"tool_use"')) lines.push(line);
+      } else if (line.includes('"type":"user"') && !line.includes('"tool_use_id":') && !line.includes('"isMeta":true')) {
+        // A prompt: a file it named is not any call's doing.
+        reply = null;
+        lines = [];
+      }
+    },
+    /** The call that names one of these folders, or the only one there was. Null when nothing says which. */
+    touching(folders: string[]): string | null {
+      const calls = lines.flatMap((line) => {
+        const o = safeParse(line);
+        const content = isRec(o?.message) && Array.isArray(o.message.content) ? o.message.content : [];
+        return content.filter(isRec).filter((b) => b.type === 'tool_use' && str(b.id));
+      });
+      const naming = calls.filter((b) => {
+        const input = asPath(JSON.stringify(b.input ?? {}));
+        return folders.some((f) => namesFolder(input, f));
+      });
+      const call = naming[0] ?? (calls.length === 1 ? calls[0] : undefined);
+      return call ? str(call.id) : null;
+    },
+  };
+}
+
+/** The ways a call can spell the folder of a file: absolute, as Git Bash has it, and from where the session is. */
+function foldersOf(file: string, displayPath: string | null): string[] {
+  const absolute = asPath(path.win32.dirname(file));
+  const relative = displayPath ? asPath(path.win32.dirname(displayPath)) : '.';
+  const unixy = absolute.replace(/^([a-z]):\//, '/$1/');
+  return [absolute, unixy, ...(relative === '.' ? [] : [relative])];
+}
+
 async function readTranscript(filePath: string) {
   const instructions = new Map<string, Omit<LoadedInstruction, 'disk'>>();
   const skills = new Map<string, Skill>();
   const agents = new Map<string, LoadedAgent>();
   const servers = new Map<string, LoadedServerInstructions>();
   let instructionsRecorded = false;
-  let skillListChars = 0;
   let outputStyle: string | null = null;
 
   /** Uses by the name they were called by, which is not always the one on the list. */
@@ -110,7 +179,7 @@ async function readTranscript(filePath: string) {
   const ran = new Map<string, RecordedSkill>();
   const calledSkill = new Map<string, string>();
   let lastCommand: string | null = null;
-  let lastResult: string | null = null;
+  const calls = callTracker();
 
   const push = (to: Map<string, LoadedUse[]>, name: string, use: LoadedUse): void => {
     to.set(name, [...(to.get(name) ?? []), use]);
@@ -126,11 +195,22 @@ async function readTranscript(filePath: string) {
     const text = isRec(raw) ? str(raw.content) : null;
     if (!isRec(raw) || file === null || text === null) return null;
     const known = instructions.get(file);
+    const original = str(raw.rawContent);
     if (!known) {
-      instructions.set(file, { path: file, type: str(raw.type) ?? '', text, since: when, changes: 0, trigger, withdrawn: null });
+      instructions.set(file, {
+        path: file,
+        type: str(raw.type) ?? '',
+        text,
+        raw: original,
+        since: when,
+        changes: 0,
+        trigger,
+        withdrawn: null,
+      });
       return file;
     }
     known.withdrawn = null;
+    known.raw = original;
     if (known.text !== text) {
       known.text = text;
       known.since = when;
@@ -156,11 +236,18 @@ async function readTranscript(filePath: string) {
             if (!file.trigger && !kept.has(name)) file.withdrawn ??= when;
           }
         }
+        for (const name of strings(a.removed)) {
+          const file = instructions.get(name);
+          if (file) file.withdrawn ??= when;
+        }
         break;
       }
-      case 'nested_memory':
-        loadFile(a.content, when, { at: when, toolUseId: lastResult, uuid: null });
+      case 'nested_memory': {
+        const file = str(a.path);
+        const toolUseId = file ? calls.touching(foldersOf(file, str(a.displayPath))) : null;
+        loadFile(a.content, when, { at: when, toolUseId, uuid: null });
         break;
+      }
       case 'skill_listing': {
         const names = strings(a.names);
         const content = str(a.content) ?? '';
@@ -172,6 +259,7 @@ async function readTranscript(filePath: string) {
             known.withdrawn = null;
             known.alias = entry?.alias ?? known.alias;
             known.description = entry?.description ?? known.description;
+            known.chars = entry?.chars ?? known.chars;
           } else {
             skills.set(name, {
               name,
@@ -182,13 +270,11 @@ async function readTranscript(filePath: string) {
               withdrawn: null,
               uses: [],
               recorded: null,
+              chars: entry?.chars ?? 0,
             });
           }
         }
-        if (a.isInitial === true) {
-          withdraw(skills, new Set(names), when);
-          skillListChars = content.length;
-        } else skillListChars += content.length;
+        if (a.isInitial === true) withdraw(skills, new Set(names), when);
         break;
       }
       case 'dynamic_skill': {
@@ -301,18 +387,19 @@ async function readTranscript(filePath: string) {
         else if (o.type === 'assistant') readCalls(o, when);
       }
     }
-    // Kept for the next `nested_memory`: it is written right after the result of
-    // the call that touched the folder.
-    if (line.includes('"type":"user"')) {
-      const at = line.lastIndexOf(RESULT_ID);
-      if (at >= 0) lastResult = line.slice(at + RESULT_ID.length, line.indexOf('"', at + RESULT_ID.length));
-    }
+    calls.line(line);
   }
 
-  // A skill can be asked for by its second name, or without its plugin's.
+  /**
+   * A skill can be asked for by its second name, or without its plugin's. The
+   * latter only counts for one that ran: `/compact` is Claude Code's, whatever a
+   * plugin calls its own.
+   */
   const listedAs = (called: string): string | null => {
     if (skills.has(called)) return called;
-    const other = [...skills.values()].filter((s) => s.alias === called || s.name.endsWith(`:${called}`));
+    const other = [...skills.values()].filter(
+      (s) => s.alias === called || (ran.has(called) && s.name.endsWith(`:${called}`)),
+    );
     return other.length === 1 ? other[0].name : null;
   };
   for (const [called, recorded] of ran) {
@@ -330,6 +417,7 @@ async function readTranscript(filePath: string) {
         withdrawn: null,
         uses: [],
         recorded,
+        chars: 0,
       });
     }
   }
@@ -343,13 +431,13 @@ async function readTranscript(filePath: string) {
     if (agent) agent.uses = uses;
   }
 
-  return { instructionsRecorded, instructions, skills, skillListChars, agents, servers, outputStyle };
+  return { instructionsRecorded, instructions, skills, agents, servers, outputStyle };
 }
 
 async function diskState(file: Omit<LoadedInstruction, 'disk'>): Promise<LoadedInstruction['disk']> {
   try {
     const now = await fsp.readFile(file.path, 'utf8');
-    return comparableInstructions(now) === comparableInstructions(file.text) ? 'same' : 'changed';
+    return sinceLoaded(file.text, file.raw, now) ? 'changed' : 'same';
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return 'gone';
@@ -368,8 +456,8 @@ export async function loadedContext(filePath: string, cwd: string, dataRoot: str
   return {
     instructionsRecorded: read.instructionsRecorded,
     instructions,
-    skills: skills.map(({ recorded: _, ...skill }) => ({ ...skill, ...origins.get(skill.name)! })),
-    skillListChars: read.skillListChars,
+    skills: skills.map(({ recorded: _, chars: __, ...skill }) => ({ ...skill, ...origins.get(skill.name)! })),
+    skillListChars: skills.reduce((n, s) => n + (s.withdrawn === null ? s.chars : 0), 0),
     agents: [...read.agents.values()],
     serverInstructions: [...read.servers.values()],
     outputStyle: read.outputStyle,
