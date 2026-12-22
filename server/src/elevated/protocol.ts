@@ -105,8 +105,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isAllowedSpawn(file: string, args: string[]): boolean {
   if (isShell(file)) {
-    const expected = shellArgs(args.length > 2 ? args[3] ?? '' : null);
-    return args.length === expected.length && args.every((arg, i) => arg === expected[i]);
+    // Everything but the block itself, which is the last argument and can be anything.
+    const flags = shellArgs(args.length === 4 ? '' : null).slice(0, 3);
+    return (args.length === 2 || args.length === 4) && flags.every((flag, i) => args[i] === flag);
   }
   return programOf(file) === 'claude.exe' && args.length === 2 && SESSION_ARG.test(args[0]) && UUID.test(args[1]);
 }
