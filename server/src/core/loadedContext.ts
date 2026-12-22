@@ -150,13 +150,18 @@ function callTracker() {
      * folder, or a command naming the folder, or the only call there was. Null
      * when nothing says which. A search naming it is none of these: here there
      * was always a call that opened a file beside it.
+     *
+     * A rule is about files that are elsewhere, so its own folder says nothing
+     * and only the last of the three is left.
      */
-    broughtIn(file: string, displayPath: string | null): string | null {
+    broughtIn(file: string, displayPath: string | null, isRule: boolean): string | null {
       const calls = lines.flatMap((line) => {
         const o = safeParse(line);
         const content = isRec(o?.message) && Array.isArray(o.message.content) ? o.message.content : [];
         return content.filter(isRec).filter((b) => b.type === 'tool_use' && str(b.id));
       });
+      const only = calls.length === 1 ? str(calls[0].id) : null;
+      if (isRule) return only;
       const folder = asPath(path.win32.dirname(file));
       const opened = calls.find((b) => {
         const input = isRec(b.input) ? b.input : {};
@@ -170,8 +175,8 @@ function callTracker() {
       const commanded = spellings.flatMap((spelling) =>
         commands.filter((b) => isRec(b.input) && namesFolder(asPath(str(b.input.command) ?? ''), spelling)),
       );
-      const call = opened ?? commanded[0] ?? (calls.length === 1 ? calls[0] : undefined);
-      return call ? str(call.id) : null;
+      const call = opened ?? commanded[0];
+      return call ? str(call.id) : only;
     },
   };
 }
@@ -253,7 +258,8 @@ async function readTranscript(filePath: string) {
       }
       case 'nested_memory': {
         const file = str(a.path);
-        const toolUseId = file ? calls.broughtIn(file, str(a.displayPath)) : null;
+        const isRule = isRec(a.content) && a.content.isRule === true;
+        const toolUseId = file ? calls.broughtIn(file, str(a.displayPath), isRule) : null;
         loadFile(a.content, when, { at: when, toolUseId, uuid: null });
         break;
       }

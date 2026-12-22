@@ -149,7 +149,12 @@ function DiffSince({ sessionId, file }: { sessionId: string; file: LoadedInstruc
     if (now.data?.text == null || now.data.truncated) return null;
     const texts = sinceLoaded(file.text, now.data.text);
     if (!texts) return 'same';
-    return { diff: toGitFileDiff(lineDiff(file.path, texts.before, texts.after), file.path), comments: texts.after.includes('<!--') };
+    const notes = [
+      texts.after.includes('<!--') &&
+        'Claude Code keeps some HTML comments from Claude: those show as added, though they may have been there.',
+      texts.cut && 'Claude was given only the start of this file, so everything past the cut shows as added too.',
+    ].filter((note) => note !== false);
+    return { diff: toGitFileDiff(lineDiff(file.path, texts.before, texts.after), file.path), notes };
   }, [now.data, file]);
   if (now.isPending) return <p className="text-[11px] text-[var(--text-dim)]">Reading the file…</p>;
   if (!result) {
@@ -161,14 +166,18 @@ function DiffSince({ sessionId, file }: { sessionId: string; file: LoadedInstruc
   }
   // Put back since the panel was read.
   if (result === 'same') return <p className="text-[11px] text-[var(--text-dim)]">The file says the same again.</p>;
-  const { diff, comments } = result;
+  const { diff, notes } = result;
   return (
     <>
       <p className="mb-1 text-[11px] text-[var(--text-dim)] tabular-nums">
         <span className="text-emerald-400">+{diff.additions}</span> <span className="text-red-400">−{diff.deletions}</span>{' '}
         from what was loaded to the file now
-        {comments && '. Claude Code keeps some HTML comments from Claude: those show as added, though they may have been there'}
       </p>
+      {notes.map((note) => (
+        <p key={note} className="mb-1 text-[11px] text-[var(--text-dim)]/80">
+          {note}
+        </p>
+      ))}
       <div className="max-h-96 overflow-y-auto">
         <FileDiffBody file={diff} />
       </div>

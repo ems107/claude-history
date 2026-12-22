@@ -66,13 +66,15 @@ function isLessComments(disk: string, given: string, cut: boolean): boolean {
 /**
  * The two texts to compare, or null when the file still says it. Neither an edit
  * to its spacing nor a comment put in or taken out where Claude saw none counts.
+ * `cut` says Claude was given only the start of the file, and `after` is all of it.
  */
-export function sinceLoaded(text: string, disk: string): { before: string; after: string } | null {
+export function sinceLoaded(text: string, disk: string): { before: string; after: string; cut: boolean } | null {
   const before = comparable(text);
   const after = comparable(disk).replace(FRONTMATTER, (front) => (before.startsWith(front.trim()) ? front : ''));
   const warning = CUT_SHORT.exec(before)?.[0] ?? null;
+  const cut = warning !== null;
   let given = squeeze(warning === null ? before : before.slice(0, -warning.length));
   // Cut inside a line only when that one line is over the limit by itself.
   if (warning !== null && /first \d+ characters of line/.test(warning)) given = given.slice(0, -1);
-  return isLessComments(squeeze(after), given, warning !== null) ? null : { before, after };
+  return isLessComments(squeeze(after), given, cut) ? null : { before, after, cut };
 }
