@@ -189,10 +189,12 @@ function DiffSince({ sessionId, file }: { sessionId: string; file: LoadedInstruc
   );
 }
 
-function InstructionRow({ file, largest, sessionId }: { file: LoadedInstruction; largest: number; sessionId: string }) {
+function InstructionRow({ file, total, sessionId }: { file: LoadedInstruction; total: number; sessionId: string }) {
   const name = refBasename(file.path);
   const type = FILE_TYPE[file.type] ?? { label: file.type, title: 'Claude Code’s own word for it' };
   const disk = DISK[file.disk];
+  // Of what is still in force: a file no longer offered is no part of it.
+  const share = file.withdrawn === null && total > 0 ? (file.text.length / total) * 100 : null;
   return (
     <div className="rounded border border-[var(--border)] px-2 py-1.5">
       <div className="flex items-start gap-x-2">
@@ -215,13 +217,15 @@ function InstructionRow({ file, largest, sessionId }: { file: LoadedInstruction;
         {file.path.slice(0, -name.length)}
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-dim)] tabular-nums">
-        <span>{approxTokens(file.text.length)}</span>
-        <span aria-hidden className="relative h-1.5 min-w-12 flex-1 overflow-hidden rounded bg-[var(--border)]">
-          <span
-            className="absolute inset-y-0 left-0 bg-sky-700"
-            style={{ width: `${(file.text.length / Math.max(largest, 1)) * 100}%` }}
-          />
+        <span>
+          {approxTokens(file.text.length)}
+          {share !== null && ` · ${share < 1 ? '<1' : Math.round(share)}% of the total`}
         </span>
+        {share !== null && (
+          <span aria-hidden className="relative h-1.5 min-w-12 flex-1 overflow-hidden rounded bg-[var(--border)]">
+            <span className="absolute inset-y-0 left-0 bg-sky-700" style={{ width: `${share}%` }} />
+          </span>
+        )}
         {file.trigger && (
           <PlacesButton places={[file.trigger]} label={() => '↓ here'} title="Go to the call that brought it in" />
         )}
@@ -409,9 +413,9 @@ export function LoadedPanel({ sessionId, projectPath }: { sessionId: string; pro
   const { instructions, instructionsRecorded, skills, agents, serverInstructions, outputStyle } = query.data;
   const atStart = instructions.filter((f) => f.trigger === null);
   const onTheWay = instructions.filter((f) => f.trigger !== null);
-  const largest = Math.max(0, ...instructions.map((f) => f.text.length));
+  const total = weigh(instructions, (f) => f.text);
   const fileRow = (file: LoadedInstruction) => (
-    <InstructionRow key={file.path} file={file} largest={largest} sessionId={sessionId} />
+    <InstructionRow key={file.path} file={file} total={total} sessionId={sessionId} />
   );
   const offered = skills.filter((s) => s.offered && s.withdrawn === null);
 
@@ -426,7 +430,7 @@ export function LoadedPanel({ sessionId, projectPath }: { sessionId: string; pro
         title="Instructions"
         note={
           instructions.length > 0
-            ? `${instructions.length} file${instructions.length === 1 ? '' : 's'} · ${approxTokens(weigh(instructions, (f) => f.text))}`
+            ? `${instructions.length} file${instructions.length === 1 ? '' : 's'} · ${approxTokens(total)}`
             : ''
         }
       >
