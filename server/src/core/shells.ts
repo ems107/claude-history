@@ -26,8 +26,6 @@ interface Shell {
   command: string | null;
   startedAt: Date;
   screen: TerminalScreen;
-  /** Somebody has pressed Enter in it — what tells a typed `exit` from a block that ended the shell. */
-  typed: boolean;
 }
 
 export interface OpenShellRequest {
@@ -121,16 +119,15 @@ export class ShellService {
       command,
       startedAt: new Date(),
       screen: new TerminalScreen(answerIdentity(child), options, `shell ${id}`),
-      typed: false,
     };
     this.shells.set(id, shell);
     child.onExit(({ exitCode }) => {
       // Closed from here: already forgotten and announced.
       if (this.shells.get(id) !== shell) return;
-      // A typed `exit` is somebody saying they are done. Anything else — a block
-      // that ended the shell, a crash — leaves its output, which is the only
-      // place its result was ever written.
-      const finished = shell.typed && exitCode === 0;
+      // An empty shell that ends well is somebody typing `exit`: they are done.
+      // One opened to run a block may have been ended by the block, and a crash
+      // by nobody; both leave their output, the only place it was ever written.
+      const finished = command === null && exitCode === 0;
       log.info(`shell ${id} exited (code ${String(exitCode)}) — ${finished ? 'closing it' : 'keeping the screen'}`);
       shell.screen.ended(exitCode ?? null);
       if (finished) this.shells.delete(id);
@@ -154,10 +151,7 @@ export class ShellService {
   }
 
   write(id: string, data: string): void {
-    const shell = this.shells.get(id);
-    if (!shell) return;
-    if (data.includes('\r')) shell.typed = true;
-    shell.screen.write(data);
+    this.shells.get(id)?.screen.write(data);
   }
 
   resize(id: string, cols: number, rows: number): void {

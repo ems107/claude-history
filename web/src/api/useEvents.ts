@@ -98,6 +98,9 @@ export function useEvents(): void {
     };
 
     const es = new EventSource('/api/events');
+    // Also on every reconnection: what changed while the line was down is never
+    // sent again, and a shell that ended then would go on looking alive.
+    es.onopen = () => void queryClient.invalidateQueries({ queryKey: ['shells'] });
     es.onmessage = (e) => {
       let event: ServerEvent;
       try {
@@ -213,7 +216,8 @@ export function useEvents(): void {
           void queryClient.invalidateQueries({ queryKey: ['live'] });
           break;
         case 'shells-changed':
-          void queryClient.invalidateQueries({ queryKey: ['shells', event.sessionId] });
+          // Every session's: how many may be open is one limit for all of them.
+          void queryClient.invalidateQueries({ queryKey: ['shells'] });
           // Which rows of the list wear the mark.
           void queryClient.invalidateQueries({ queryKey: ['activeSessions'] });
           break;

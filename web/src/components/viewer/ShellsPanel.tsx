@@ -15,7 +15,7 @@ import { PasteBox, SHIFT_ENTER_WIN32, TerminalKeys, useTerminalScreen } from './
  * `exit`, or with the server.
  */
 export function ShellsPanel({ state }: { state: ShellsState }) {
-  const { shells, blockedReason, selected, select, open, opening, close, error, setError, justOpened } = state;
+  const { shells, blockedReason, selected, select, open, opening, close, error, refresh, justOpened } = state;
   return (
     <div className="flex h-full flex-col gap-2 p-2">
       <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -56,7 +56,7 @@ export function ShellsPanel({ state }: { state: ShellsState }) {
         </div>
       )}
       {selected ? (
-        <ShellView key={selected.id} shell={selected} autoFocus={selected.id === justOpened} onError={setError} />
+        <ShellView key={selected.id} shell={selected} autoFocus={selected.id === justOpened} onStale={refresh} />
       ) : (
         !opening && (
           <p className="text-xs text-[var(--text-dim)]">
@@ -129,15 +129,18 @@ function ShellTab({
 function ShellView({
   shell,
   autoFocus,
-  onError,
+  onStale,
 }: {
   shell: ShellInfo;
   autoFocus: boolean;
-  onError: (message: string | null) => void;
+  onStale: () => void;
 }) {
   const mobile = useIsMobile();
   const [full, setFull] = useState(false);
   const [pasting, setPasting] = useState(false);
+  // Its own, and not the panel's: the socket clears it whenever it opens, which
+  // would wipe out why the last `Run` was refused.
+  const [lineError, setLineError] = useState<string | null>(null);
   const leaveFull = useCallback(() => setFull(false), []);
   useBackDismiss(full, leaveFull);
   const { hostRef, termRef, mods, armMod, fontSize, zoomBy } = useTerminalScreen({
@@ -148,9 +151,8 @@ function ShellView({
     // Run was pressed to see.
     autoFocus: autoFocus && !mobile,
     shiftEnter: SHIFT_ENTER_WIN32,
-    onError,
-    // `shells-changed` already brings a shell's new state, from every window.
-    onStale: () => undefined,
+    onError: setLineError,
+    onStale,
   });
   // The event announcing a shell can beat the answer to the request that opened
   // it, and then this is already mounted when it learns the shell is its own.
@@ -211,6 +213,7 @@ function ShellView({
           </button>
         )}
       </div>
+      {lineError && <p className="shrink-0 px-2 py-1 text-xs text-red-300">{lineError}</p>}
       {shell.command !== null && (
         <pre className="max-h-24 shrink-0 overflow-auto border-b border-[var(--border)] bg-black/40 px-2 py-1 font-mono text-[11px] whitespace-pre-wrap text-[var(--text-dim)]">
           {shell.command}
@@ -230,7 +233,9 @@ function ShellView({
           onCancel={() => setPasting(false)}
           onSend={(text) => {
             setPasting(false);
-            termRef.current?.input(text);
+            // PowerShell takes the CR `paste` turns each newline into as Enter;
+            // a bare LF is another key to it.
+            termRef.current?.paste(text);
             termRef.current?.focus();
           }}
         />

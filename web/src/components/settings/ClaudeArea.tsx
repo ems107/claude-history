@@ -280,7 +280,7 @@ export function ClaudeArea() {
           }
           note="Lowering it never closes anything; it refuses the next one to ask."
         />
-        <ElevatedTerminalsPanel disabled={!s.chatEnabled || s.chatMode !== 'terminal'} />
+        <ElevatedTerminalsPanel />
 
         <Explain label="What is not set here, and what locks while Claude is running">
           <p>

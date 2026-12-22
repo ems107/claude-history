@@ -1154,10 +1154,10 @@ groups is what check 43's `pre-loss` guard fires on.
 **78. PowerShells** ([Running Claude](AI_RUNNING_CLAUDE.md#powershells-the-shells-of-a-session)). On an instance with its own `--port` and data folder, against any session with a `powershell` block. **Replace the block's text in the DOM before pressing `Run`**: the button runs what is on screen, and a real block does real things.
 
 - **The folder.** Pick a message whose line carries another `cwd` than the session's, run `Get-Location`, and it prints the message's. `+ New PowerShell` prints the session's.
-- **The block arrives whole**: quotes, backslashes, several lines, `ñ €`, and one near `MAX_SHELL_COMMAND_CHARS`. A longer one is refused in the panel.
+- **The block arrives whole**: one that starts and ends with `"` and has several spaces inside, quotes, backslashes, several lines, `ñ €`, and one near `MAX_SHELL_COMMAND_CHARS`. A longer one is refused in the panel.
 - **The prompt is clean** on opening, and again after a reload: `[?1;2c` typed at it is the pseudo-console's question reaching the browser. The prompt comes in well under three seconds.
 - **Shift+Enter** adds a line (`>>`) and prints nothing.
-- **Closing** ends a `ping -t` running in it and leaves a `start notepad` alone. A typed `exit` removes the tab; a block ending in `exit 3` keeps it, with its output and its code.
+- **Closing** ends a `ping -t` running in it and leaves a `start notepad` alone. A typed `exit` removes the tab of an empty shell; one opened by `Run` keeps it, with its output and its code.
 - **The guard.** With one open, *Stop server* refuses with a dialog that lists it, and clearing the cache does not mind it.
 - **As administrator**: with the switch off, the reason is in the panel. With it on, `[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')` prints `True`, and stopping the server leaves neither the host nor the shell.
 - **At 360px** the three buttons of the bar fit in its row, 40px tall, and opening a shell does not raise the keyboard.

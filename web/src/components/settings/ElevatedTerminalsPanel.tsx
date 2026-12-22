@@ -16,12 +16,7 @@ import { Anchored, Explain } from './controls.tsx';
  * button ([useHideLocalOnly]) — while the terminals themselves, once it is on,
  * start from anywhere.
  */
-export function ElevatedTerminalsPanel({
-  disabled,
-}: {
-  /** Turning it ON makes no sense while there is no terminal mode to use it in. */
-  disabled: boolean;
-}) {
+export function ElevatedTerminalsPanel() {
   const queryClient = useQueryClient();
   const hideLocal = useHideLocalOnly();
   const status = useQuery({ queryKey: ['elevated-terminals'], queryFn: api.elevatedTerminals });
@@ -67,9 +62,7 @@ export function ElevatedTerminalsPanel({
           <button
             type="button"
             className={actionClass}
-            // Off is always allowed: a feature you can switch on and then not
-            // off again because another setting changed is a trap.
-            disabled={(disabled && s.state !== 'on') || toggle.isPending}
+            disabled={toggle.isPending}
             title="Windows will ask for administrator approval"
             onClick={() => toggle.mutate(s.state !== 'on')}
           >

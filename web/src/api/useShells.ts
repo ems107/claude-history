@@ -20,8 +20,9 @@ export interface ShellsState {
   open: (shell: OpenShell) => void;
   opening: boolean;
   close: (id: string) => void;
+  /** Why the last one asked for could not be opened or closed. */
   error: string | null;
-  setError: (message: string | null) => void;
+  refresh: () => void;
   /** The shell this page has just opened, which is the one that takes the keys. */
   justOpened: string | null;
 }
@@ -62,16 +63,23 @@ export function useShells(sessionId: string): ShellsState {
   });
 
   const shells = query.data?.shells ?? [];
+  const selected = shells.find((s) => s.id === selectedId) ?? shells.at(-1) ?? null;
+  // Held once shown, or a shell opened from another window would take the place
+  // of the one being typed into.
+  const shownId = selected?.id ?? null;
+  useEffect(() => {
+    if (shownId) setSelectedId(shownId);
+  }, [shownId]);
   return {
     shells,
     blockedReason: query.data?.blockedReason ?? null,
-    selected: shells.find((s) => s.id === selectedId) ?? shells.at(-1) ?? null,
+    selected,
     select: setSelectedId,
     open,
     opening: isPending,
     close,
     error,
-    setError,
+    refresh: () => void refresh(),
     justOpened,
   };
 }

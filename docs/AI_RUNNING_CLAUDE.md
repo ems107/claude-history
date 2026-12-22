@@ -168,7 +168,7 @@ It clears itself, and that is the half worth writing down. Every reason behind i
 
 ## Nothing kills a CLI of ours from another page
 
-Six actions destroy a live `claude` this app started, and the page they are pressed from is never the page it is running on: **stopping** the server, **restarting** it, **installing an update**, **clearing the cache**, **restoring a copy of userdata**, and switching **`chatEnabled` / `chatMode`**. All six ask `util/appSessions.ts` first and answer **409** while the app is running anything at all. The three that END this process ask about its PowerShells too, which die with it; the other three touch nothing a shell uses.
+Six actions destroy a live `claude` this app started, and the page they are pressed from is never the page it is running on: **stopping** the server, **restarting** it, **installing an update**, **clearing the cache**, **restoring a copy of userdata**, and switching **`chatEnabled` / `chatMode`**. All six ask `util/appSessions.ts` first and answer **409** while the app is running anything at all. The three that END this process ask about its PowerShells too, which die with it, and so does **uninstalling**; the other three touch nothing a shell uses.
 
 **An idle session counts, and that is the whole rule.** The older guard (`busyWith`) asked only whether a turn was in flight, which reads as "silence is permission" — and silence is a session somebody left open, still holding its transcript, with up to an hour of prompt cache behind it. A terminal has no idle timeout at all, so under the old rule the commonest state of the commonest door was unguarded. `busyWith` survives for **uninstall** alone, which stops to ask a question nobody clicks through by accident.
 
@@ -512,7 +512,7 @@ They share the terminal's screen (`TerminalScreen` on the server, `useTerminalSc
 - **`Run` always opens a new one**, never types into an open one, which could be in the middle of something. It stays at its prompt when the block ends (`-NoExit`).
 - **A block runs in the folder its message was written in**, not in the session's: Claude moves, and a relative path in the block means where it was then. A folder that is gone is refused rather than replaced.
 - **Closing one ends the shell and not its tree.** What it opened with a window of its own — `start X.sln` — has to outlive it, as it outlives a console window. A program in the console goes with the console.
-- **A typed `exit` closes the tab; a shell that ends any other way keeps its screen**, which is the only place its result was written.
+- **An empty shell closes its tab when it ends with code 0**, which is a typed `exit`. One opened by `Run`, or one that failed, keeps its screen: it is the only place the result was written.
 - **The block's text is never logged**: it can carry a password.
 - **The server answers the pseudo-console's `ESC[c`** (`answerIdentity`). Unanswered, it held PowerShell back three seconds; left in the backlog, xterm answered it again on every reattach and `[?1;2c` appeared typed at the prompt.
 - **Shift+Enter is `SHIFT_ENTER_WIN32` here.** The pseudo-console is what asks for modifiers, not a CLI that reads kitty, and PSReadLine prints the kitty form as text.

@@ -71,9 +71,13 @@ export const HOST_ERROR_FILE = 'host-error.txt';
  * `-Command` in plain text and not `-EncodedCommand`, which is half of what
  * Defender's heuristics block on sight (docs/AI_REMOTE_ACCESS.md). `-NoExit`
  * leaves the prompt open once the block has run.
+ *
+ * The newline after the block is what makes node-pty quote it: it takes an
+ * argument that both starts and ends with `"` as quoted already, and Windows
+ * then splits it at every run of spaces.
  */
 export function shellArgs(command: string | null): string[] {
-  return command === null ? ['-NoLogo', '-NoExit'] : ['-NoLogo', '-NoExit', '-Command', command];
+  return command === null ? ['-NoLogo', '-NoExit'] : ['-NoLogo', '-NoExit', '-Command', `${command}\n`];
 }
 
 const SHELL_NAMES = ['pwsh.exe', 'powershell.exe'];
