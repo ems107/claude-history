@@ -5,7 +5,7 @@
 ## Invariants
 
 - **`~/.claude` is read-only to this app** — never write, create or lock anything inside it.
-- **Our writes go to exactly five places**: the cache dir, `userdata.json`, its `backups\`, `logs\` and `git-undo\`.
+- **Our writes go to exactly six places**: the cache dir, `userdata.json`, its `backups\`, `logs\`, `git-undo\` and `reopen-sessions.json`.
 - **The GIT tab is the one feature that writes anywhere else**, to a repository the user listed for it and on an explicit action there ([AI_GIT.md](AI_GIT.md)).
 - **Any instance binds `0.0.0.0` only once it has EARNED it** — switch, credentials and a firewall rule for its own port, dev instances included — and a request from another machine gets nothing until it signs in ([AI_REMOTE_ACCESS.md](AI_REMOTE_ACCESS.md)).
 - **Every state-changing request must come from our own pages** (`isSameOrigin`, 403 otherwise).
@@ -87,6 +87,7 @@ The scripts shipped inside the release zip, and the packaging/release tooling �
 | Renames, pins, starred messages, price table, settings | `userdata.json`, **beside** the cache dir | **no** |
 | Remote-access username, password hash and cookie-signing key | `userdata.json`, under `auth` — **never** inside `settings`, which is served whole to any signed-in browser | **no** |
 | Dated copies of that file | `backups\`, beside it | yes — but they are the only way back to a lost `userdata.json` |
+| The sessions an update is about to close | `reopen-sessions.json`, beside it — written at the handover and deleted by the next start ([Running Claude](AI_RUNNING_CLAUDE.md#an-update-can-bring-its-sessions-back)) | no, and it lives for seconds |
 | Logs | `logs\`, beside the cache dir | yes (pruned by `logRetentionDays`) |
 | Filters, scroll position, view toggles | browser `localStorage` / `sessionStorage`, and the URL | yes |
 | Which sessions have stopped (the bell) | in memory, `core/notifications.ts` | **no — and deliberately** |

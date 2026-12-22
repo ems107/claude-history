@@ -1,6 +1,7 @@
 import type { McpLogsResponse,
   ActiveAppSession,
   ActiveSessionsResponse,
+  ActiveShell,
   AppSettings,
   AuthStatusResponse,
   AutoReloadRun,
@@ -61,6 +62,7 @@ import type { McpLogsResponse,
   TerminalStatus,
   ToolResultFileResponse,
   UpdateLogResponse,
+  UpdateApplyRequest,
   UpdateStatusResponse,
   UsageResponse,
   UserdataBackupsResponse,
@@ -111,7 +113,7 @@ export class ActiveSessionsError extends Error {
   constructor(
     message: string,
     readonly sessions: ActiveAppSession[],
-    readonly shells: ShellInfo[],
+    readonly shells: ActiveShell[],
   ) {
     super(message);
     this.name = 'ActiveSessionsError';
@@ -125,7 +127,7 @@ export class ActiveSessionsError extends Error {
  */
 function refusal(
   res: Response,
-  body: { error?: string; activeSessions?: ActiveAppSession[]; shells?: ShellInfo[] },
+  body: { error?: string; activeSessions?: ActiveAppSession[]; shells?: ActiveShell[] },
 ): Error {
   const message = body.error ?? `${res.status} ${res.statusText}`;
   if (res.status === 409 && Array.isArray(body.activeSessions)) {
@@ -475,15 +477,15 @@ export const api = {
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
     return res.json() as Promise<UpdateStatusResponse>;
   },
-  updateApply: async (version?: string) => {
+  updateApply: async (body: UpdateApplyRequest) => {
     const res = await fetch('/api/update/apply', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version }),
+      body: JSON.stringify(body),
     });
-    const body = (await res.json()) as { ok?: boolean; error?: string; activeSessions?: ActiveAppSession[] };
-    if (!res.ok) throw refusal(res, body);
-    return body;
+    const answer = (await res.json()) as { ok?: boolean; error?: string; activeSessions?: ActiveAppSession[] };
+    if (!res.ok) throw refusal(res, answer);
+    return answer;
   },
   // Reserves the id a new conversation will have, and says where it will run.
   // Starts nothing: the CLI comes up with the first prompt, like any other

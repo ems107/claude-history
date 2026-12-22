@@ -876,6 +876,25 @@ export interface UpdateStatusResponse {
   /** Why the last apply failed (prefixed with the step), and when. */
   lastApplyError: string | null;
   lastApplyErrorAt: string | null;
+  /** What the update closed and could not bring back, or null when nothing was left behind. */
+  notReopened: NotReopened | null;
+}
+
+export interface UpdateApplyRequest {
+  /** Defaults to the newest one available. */
+  version?: string;
+  /**
+   * Go ahead with sessions and PowerShells still open. They end when the server
+   * is replaced, and the sessions are started again by the version that follows.
+   */
+  reopenSessions?: boolean;
+}
+
+/** The sessions a restart was meant to bring back and did not. */
+export interface NotReopened {
+  /** Local ISO-8601 with offset. Tells one restart's list from the next one's. */
+  at: string;
+  sessions: { sessionId: string; projectName: string | null; title: string | null; reason: string }[];
 }
 
 // ---- Settings (persisted in userdata.json) ----
@@ -1969,6 +1988,10 @@ export interface ShellOpenRequest {
  * costs.
  */
 export interface ActiveAppSession {
+  /**
+   * The session whose page draws it. The rest of the fields name the
+   * conversation it is on, which a `/clear` inside a terminal changes.
+   */
   sessionId: string;
   /** Which of the two doors holds it. */
   kind: ChatUiMode;
@@ -1983,12 +2006,24 @@ export interface ActiveAppSession {
   busy: boolean;
   /** Local ISO-8601 with offset, like every other date crossing this API. */
   startedAt: string | null;
+  /**
+   * An update can bring it back afterwards. False for a session nobody has sent
+   * a first message to: it has no transcript, so there is nothing to resume.
+   */
+  reopenable: boolean;
+}
+
+/** A PowerShell with a live process, and which session it was opened from. */
+export interface ActiveShell extends ShellInfo {
+  /** From the index, like `ActiveAppSession`'s. */
+  projectName: string | null;
+  title: string | null;
 }
 
 export interface ActiveSessionsResponse {
   sessions: ActiveAppSession[];
   /** The PowerShells with a live process, of every session. They fill no slot. */
-  shells: ShellInfo[];
+  shells: ActiveShell[];
   /** `maxActiveSessions`, so a UI can say "3 of 10" without a second read. */
   max: number;
 }
@@ -2177,8 +2212,8 @@ export function activeSessionsRefusal(action: GuardedAction, sessions: number, s
   if (sessions > 0) parts.push(sessions === 1 ? 'a Claude Code session' : sessions + ' Claude Code sessions');
   if (shells > 0) parts.push(shells === 1 ? 'a PowerShell' : shells + ' PowerShells');
   const what = parts.join(' and ');
-  const it = sessions + shells === 1 ? 'it' : 'them';
-  return GUARDED_ACTION_LABELS[action] + ' would end ' + what + ' this app is running. Close ' + it + ' first.';
+  const close = sessions + shells === 1 ? 'It has to be closed first.' : 'They have to be closed first.';
+  return GUARDED_ACTION_LABELS[action] + ' would end ' + what + ' this app is running. ' + close;
 }
 
 /**
@@ -2190,7 +2225,7 @@ export interface ActiveSessionsRefusal {
   error: string;
   activeSessions: ActiveAppSession[];
   /** Only for the actions that end the server, which is what kills a shell. */
-  shells: ShellInfo[];
+  shells: ActiveShell[];
 }
 
 // ---- Claude Code's own history retention (cleanupPeriodDays) ----

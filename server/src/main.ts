@@ -10,14 +10,19 @@ import { DeepSearchService } from './core/deepSearch.ts';
 import { ElevatedHost } from './core/elevatedHost.ts';
 import { GitService } from './core/gitService.ts';
 import { GitUndoStore } from './core/gitUndo.ts';
+import { reopenSessions, saveSessionsToReopen } from './core/reopenSessions.ts';
 import { SearchService } from './core/search.ts';
 import { SessionChatService } from './core/sessionChat.ts';
 import { SessionTerminalService } from './core/sessionTerminal.ts';
 import { ShellService } from './core/shells.ts';
+import { consolesEnded } from './core/terminalScreen.ts';
 import { startUpdateLogImport } from './core/updateLogImport.ts';
 import { UpdateService } from './core/updates.ts';
 import { UsageService } from './core/usage.ts';
 import { Watcher } from './core/watcher.ts';
+
+/** Well inside the 30 s the update helper gives this process before killing it. */
+const CONSOLES_END_MS = 10_000;
 
 // No top-level await: the packaged build bundles this file to CommonJS.
 async function main(): Promise<void> {
@@ -112,6 +117,15 @@ async function main(): Promise<void> {
   onShutdown(() => elevated.shutdown());
   onShutdown(() => git.shutdown());
 
+  // Whatever is alive at the handover, not only what was when the update was
+  // asked for: one opened during the download would otherwise just die.
+  updates.onHandover(async () => {
+    saveSessionsToReopen(config.reopenFile, terminals.toReopen());
+    terminals.leave();
+    shells.leave();
+    await consolesEnded(CONSOLES_END_MS);
+  });
+
   const watcher = new Watcher(config, index);
   watcher.start();
 
@@ -146,6 +160,13 @@ async function main(): Promise<void> {
     log.error('could not listen — exiting', err);
     process.exit(1);
   }
+
+  // Only once it listens: a version that cannot leaves the list for the one the
+  // update helper rolls back to. The ordinary ones start before any request is
+  // answered, so a page that comes back finds its terminal and not a start
+  // button; an elevated one takes seconds.
+  const report = await reopenSessions(config.reopenFile, terminals, index);
+  if (report) updates.reportNotReopened(report);
 }
 
 void main();

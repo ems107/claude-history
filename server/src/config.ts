@@ -25,6 +25,8 @@ export interface AppConfig {
    * index, so it keeps the bytes for a few days first.
    */
   gitUndoDir: string;
+  /** The sessions an update is closing, for the version that follows to open again. */
+  reopenFile: string;
   /**
    * `--host`, and nothing else. Null unless it was given by hand.
    *
@@ -183,6 +185,7 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): AppConfig {
     // exists nowhere else for a few days, and "Clear cache" must not be a way
     // to lose it.
     gitUndoDir: path.resolve(cacheDir, '..', 'git-undo'),
+    reopenFile: path.resolve(cacheDir, '..', 'reopen-sessions.json'),
     hostOverride,
     port,
     staticDir,

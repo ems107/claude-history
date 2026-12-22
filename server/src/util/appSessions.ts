@@ -1,4 +1,4 @@
-import type { ActiveAppSession, ActiveSessionsRefusal, GuardedAction, ShellInfo } from '@claude-history/shared';
+import type { ActiveAppSession, ActiveSessionsRefusal, ActiveShell, GuardedAction } from '@claude-history/shared';
 import { activeSessionsRefusal } from '@claude-history/shared';
 import type { AppContext } from '../context.ts';
 import { activeWriterSessions } from '../core/writerGuard.ts';
@@ -30,7 +30,9 @@ export function busyWith(ctx: AppContext): string | null {
  */
 export function activeAppSessions(ctx: AppContext): ActiveAppSession[] {
   return activeWriterSessions().map((s) => {
-    const summary = ctx.index.get(s.sessionId);
+    // Named by the conversation it is on now, which is the one an update brings back.
+    const conversation = ctx.terminals.conversationOf(s.sessionId);
+    const summary = ctx.index.get(conversation);
     return {
       sessionId: s.sessionId,
       kind: s.kind,
@@ -40,7 +42,16 @@ export function activeAppSessions(ctx: AppContext): ActiveAppSession[] {
       cwd: summary?.projectPath ?? ctx.chat.cwdOf(s.sessionId),
       busy: s.busy,
       startedAt: s.startedAt,
+      reopenable: s.kind === 'terminal' && ctx.terminals.hasConversation(conversation),
     };
+  });
+}
+
+/** Every PowerShell with a live process, named by the session it was opened from. */
+export function activeShells(ctx: AppContext): ActiveShell[] {
+  return ctx.shells.running().map((s) => {
+    const summary = ctx.index.get(s.sessionId);
+    return { ...s, projectName: summary?.projectName ?? null, title: summary?.title ?? null };
   });
 }
 
@@ -64,7 +75,7 @@ export function activeAppSessions(ctx: AppContext): ActiveAppSession[] {
  */
 export function refuseWhileActive(ctx: AppContext, action: GuardedAction): ActiveSessionsRefusal | null {
   const sessions = activeAppSessions(ctx);
-  const shells: ShellInfo[] = ENDS_THE_SERVER.includes(action) ? ctx.shells.running() : [];
+  const shells = ENDS_THE_SERVER.includes(action) ? activeShells(ctx) : [];
   if (sessions.length === 0 && shells.length === 0) return null;
   return {
     error: activeSessionsRefusal(action, sessions.length, shells.length),
