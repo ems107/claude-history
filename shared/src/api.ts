@@ -649,8 +649,6 @@ export interface LoadedInstruction {
   type: string;
   /** The text Claude was given, whole — the last one, where the file changed during the session. */
   text: string;
-  /** The file as it was read, where the transcript kept it because Claude was given something else. */
-  raw: string | null;
   /** When that text was loaded. */
   since: string | null;
   /** How many times the session was given a different text for it than it had. */

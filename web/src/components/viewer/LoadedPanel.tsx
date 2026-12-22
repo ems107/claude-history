@@ -145,13 +145,14 @@ function UsesButton({ uses, onGoTo }: { uses: Place[]; onGoTo: GoTo }) {
 function DiffSince({ sessionId, file }: { sessionId: string; file: LoadedInstruction }) {
   // The file viewer's own key: the two show the same file and must agree on it.
   const now = useQuery({ queryKey: ['file', sessionId, file.path], queryFn: () => api.fileRead(sessionId, file.path) });
-  const diff = useMemo(() => {
+  const result = useMemo(() => {
     if (now.data?.text == null || now.data.truncated) return null;
-    const texts = sinceLoaded(file.text, file.raw, now.data.text);
-    return texts ? toGitFileDiff(lineDiff(file.path, texts.before, texts.after), file.path) : 'same';
+    const texts = sinceLoaded(file.text, now.data.text);
+    if (!texts) return 'same';
+    return { diff: toGitFileDiff(lineDiff(file.path, texts.before, texts.after), file.path), comments: texts.after.includes('<!--') };
   }, [now.data, file]);
   if (now.isPending) return <p className="text-[11px] text-[var(--text-dim)]">Reading the file…</p>;
-  if (!diff) {
+  if (!result) {
     return (
       <p className="text-[11px] text-amber-300">
         The file could not be compared{now.data?.error ? `: ${now.data.error}` : now.isError ? `: ${String(now.error)}` : ''}.
@@ -159,12 +160,14 @@ function DiffSince({ sessionId, file }: { sessionId: string; file: LoadedInstruc
     );
   }
   // Put back since the panel was read.
-  if (diff === 'same') return <p className="text-[11px] text-[var(--text-dim)]">The file says the same again.</p>;
+  if (result === 'same') return <p className="text-[11px] text-[var(--text-dim)]">The file says the same again.</p>;
+  const { diff, comments } = result;
   return (
     <>
       <p className="mb-1 text-[11px] text-[var(--text-dim)] tabular-nums">
         <span className="text-emerald-400">+{diff.additions}</span> <span className="text-red-400">−{diff.deletions}</span>{' '}
         from what was loaded to the file now
+        {comments && '. Claude Code keeps some HTML comments from Claude: those show as added, though they may have been there'}
       </p>
       <div className="max-h-96 overflow-y-auto">
         <FileDiffBody file={diff} />

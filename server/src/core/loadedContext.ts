@@ -109,7 +109,9 @@ const FILE_TOOLS = new Set(['Read', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit'
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 
 /** Whether a command names that folder or something in it, and not another whose name merely contains it. */
-function namesFolder(command: string, folder: string): boolean {
+function namesFolder(text: string, folder: string): boolean {
+  // `./src` is `src`.
+  const command = text.replace(/(^|[\s"'=(:;&|])(?:\.\/)+/g, '$1');
   for (let at = command.indexOf(folder); at >= 0; at = command.indexOf(folder, at + 1)) {
     const before = command[at - 1];
     const after = command[at + folder.length];
@@ -163,7 +165,7 @@ function callTracker() {
       });
       // Absolute, as Git Bash has it, and from where the session is.
       const relative = displayPath ? asPath(path.win32.dirname(displayPath)) : '.';
-      const spellings = [folder, folder.replace(/^([a-z]):\//, '/$1/'), ...(relative.startsWith('.') ? [] : [relative])];
+      const spellings = [folder, folder.replace(/^([a-z]):\//, '/$1/'), ...(/^[./]+$/.test(relative) ? [] : [relative])];
       const commands = calls.filter((b) => SHELL_TOOLS.has(str(b.name) ?? ''));
       const commanded = spellings.flatMap((spelling) =>
         commands.filter((b) => isRec(b.input) && namesFolder(asPath(str(b.input.command) ?? ''), spelling)),
@@ -205,13 +207,11 @@ async function readTranscript(filePath: string) {
     const text = isRec(raw) ? str(raw.content) : null;
     if (!isRec(raw) || file === null || text === null) return null;
     const known = instructions.get(file);
-    const original = str(raw.rawContent);
     if (!known) {
       instructions.set(file, {
         path: file,
         type: str(raw.type) ?? '',
         text,
-        raw: original,
         since: when,
         changes: 0,
         trigger,
@@ -220,7 +220,6 @@ async function readTranscript(filePath: string) {
       return file;
     }
     known.withdrawn = null;
-    known.raw = original;
     if (known.text !== text) {
       known.text = text;
       known.since = when;
@@ -447,7 +446,7 @@ async function readTranscript(filePath: string) {
 async function diskState(file: Omit<LoadedInstruction, 'disk'>): Promise<LoadedInstruction['disk']> {
   try {
     const now = await fsp.readFile(file.path, 'utf8');
-    return sinceLoaded(file.text, file.raw, now) ? 'changed' : 'same';
+    return sinceLoaded(file.text, now) ? 'changed' : 'same';
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return 'gone';
