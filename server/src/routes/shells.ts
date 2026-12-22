@@ -1,5 +1,4 @@
 import type { SessionShellsResponse, ShellInfo, ShellOpenRequest } from '@claude-history/shared';
-import { TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS } from '@claude-history/shared';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.ts';
 import { UUID_RE } from '../core/scanner.ts';
@@ -24,7 +23,6 @@ export function registerShellRoutes(app: FastifyInstance, ctx: AppContext): void
       return {
         shells: ctx.shells.list(id),
         blockedReason: ctx.shells.blockedReason(id),
-        elevatedBlockedReason: ctx.shells.elevatedBlockedReason(id),
       };
     },
   );
@@ -35,7 +33,7 @@ export function registerShellRoutes(app: FastifyInstance, ctx: AppContext): void
       const { id } = request.params;
       if (!UUID_RE.test(id)) return reply.code(400).send({ error: 'Invalid session id' });
       if (missing(id)) return reply.code(404).send({ error: 'Session not found' });
-      const { command, messageUuid, elevated, cols, rows } = request.body ?? {};
+      const { command, messageUuid, elevated } = request.body ?? {};
       if (command !== undefined && (typeof command !== 'string' || !command.trim() || command.includes('\0'))) {
         return reply.code(400).send({ error: 'There is nothing to run in this block.' });
       }
@@ -48,8 +46,6 @@ export function registerShellRoutes(app: FastifyInstance, ctx: AppContext): void
           command: command ?? null,
           messageUuid: messageUuid ?? null,
           elevated: elevated === true,
-          cols: Number(cols ?? TERMINAL_MIN_COLS),
-          rows: Number(rows ?? TERMINAL_MIN_ROWS),
         });
       } catch (err) {
         return reply.code(409).send({ error: err instanceof Error ? err.message : String(err) });

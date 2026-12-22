@@ -11,6 +11,8 @@
  * get right on the one channel where a parsing bug runs elevated.
  */
 
+import type { KillScope } from '../util/endPty.ts';
+
 /** What the server says to the host. */
 export type ServerToHost =
   | {
@@ -21,6 +23,7 @@ export type ServerToHost =
       args: string[];
       cwd: string;
       env: Record<string, string>;
+      kill: KillScope;
       cols: number;
       rows: number;
     }
@@ -65,6 +68,8 @@ export const HANDOFF_FILE = 'handoff.json';
 /** Written by the host when it fails before it could say so on the socket. */
 export const HOST_ERROR_FILE = 'host-error.txt';
 
+const SHELL_FLAGS = ['-NoLogo', '-NoExit'];
+
 /**
  * How a PowerShell is started, with a block to run or with an empty prompt.
  *
@@ -77,19 +82,10 @@ export const HOST_ERROR_FILE = 'host-error.txt';
  * then splits it at every run of spaces.
  */
 export function shellArgs(command: string | null): string[] {
-  return command === null ? ['-NoLogo', '-NoExit'] : ['-NoLogo', '-NoExit', '-Command', `${command}\n`];
+  return command === null ? SHELL_FLAGS : [...SHELL_FLAGS, '-Command', `${command}\n`];
 }
 
 const SHELL_NAMES = ['pwsh.exe', 'powershell.exe'];
-
-function programOf(file: string): string {
-  const name = file.split(/[\\/]/).pop()?.toLowerCase() ?? '';
-  return name.endsWith('.exe') ? name : `${name}.exe`;
-}
-
-export function isShell(file: string): boolean {
-  return SHELL_NAMES.includes(programOf(file));
-}
 
 /**
  * The ONLY two command lines the host will run: `claude.exe` in one of the two
@@ -104,12 +100,13 @@ const SESSION_ARG = /^--(resume|session-id)$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isAllowedSpawn(file: string, args: string[]): boolean {
-  if (isShell(file)) {
-    // Everything but the block itself, which is the last argument and can be anything.
-    const flags = shellArgs(args.length === 4 ? '' : null).slice(0, 3);
-    return (args.length === 2 || args.length === 4) && flags.every((flag, i) => args[i] === flag);
+  const name = file.split(/[\\/]/).pop()?.toLowerCase() ?? '';
+  if (SHELL_NAMES.includes(name)) {
+    // The block itself, the last argument, can be anything.
+    const runsBlock = args.length === 4 && args[2] === '-Command';
+    return SHELL_FLAGS.every((flag, i) => args[i] === flag) && (args.length === 2 || runsBlock);
   }
-  return programOf(file) === 'claude.exe' && args.length === 2 && SESSION_ARG.test(args[0]) && UUID.test(args[1]);
+  return name === 'claude.exe' && args.length === 2 && SESSION_ARG.test(args[0]) && UUID.test(args[1]);
 }
 
 /** Splits a stream into lines, keeping the unfinished tail for the next chunk. */

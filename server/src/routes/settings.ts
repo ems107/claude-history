@@ -1,5 +1,5 @@
 import type { AppSettings, UsageResponse, UsageTrigger } from '@claude-history/shared';
-import { USAGE_TRIGGERS } from '@claude-history/shared';
+import { activeSessionsRefusal, USAGE_TRIGGERS } from '@claude-history/shared';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -161,9 +161,7 @@ export function registerSettingsRoutes(app: FastifyInstance, ctx: AppContext): v
     const openShells = ctx.shells.running().length;
     if (openShells > 0) {
       log.warn(`uninstall refused: ${openShells} PowerShell(s) open`);
-      return reply.code(409).send({
-        error: `${openShells === 1 ? 'A PowerShell is' : `${openShells} PowerShells are`} still open in the app, and uninstalling would end ${openShells === 1 ? 'it' : 'them'}. Close ${openShells === 1 ? 'it' : 'them'} first.`,
-      });
+      return reply.code(409).send({ error: activeSessionsRefusal('uninstall', 0, openShells) });
     }
     const uninstallGit = refuseWhileGitBusy(ctx, 'uninstalling');
     if (uninstallGit) {

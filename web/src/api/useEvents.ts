@@ -100,7 +100,10 @@ export function useEvents(): void {
     const es = new EventSource('/api/events');
     // Also on every reconnection: what changed while the line was down is never
     // sent again, and a shell that ended then would go on looking alive.
-    es.onopen = () => void queryClient.invalidateQueries({ queryKey: ['shells'] });
+    es.onopen = () => {
+      void queryClient.invalidateQueries({ queryKey: ['shells'] });
+      void queryClient.invalidateQueries({ queryKey: ['activeSessions'] });
+    };
     es.onmessage = (e) => {
       let event: ServerEvent;
       try {

@@ -16,11 +16,13 @@ const log = createLogger('server');
  * clears the way so the refused action can be tried again.
  */
 export function registerActiveSessionRoutes(app: FastifyInstance, ctx: AppContext): void {
-  app.get('/api/active-sessions', async (): Promise<ActiveSessionsResponse> => ({
+  const snapshot = (): ActiveSessionsResponse => ({
     sessions: activeAppSessions(ctx),
     shells: ctx.shells.running(),
     max: ctx.index.getSettings().maxActiveSessions,
-  }));
+  });
+
+  app.get('/api/active-sessions', async () => snapshot());
 
   /**
    * Close every one of them. Not local-only: a signed-in remote browser can
@@ -38,10 +40,6 @@ export function registerActiveSessionRoutes(app: FastifyInstance, ctx: AppContex
     log.info(`closing ${before.length} session(s) the app is running, asked from the UI`);
     await closeActiveAppSessions(ctx);
     if (request.body?.shells === true) ctx.shells.closeAll();
-    return {
-      sessions: activeAppSessions(ctx),
-      shells: ctx.shells.running(),
-      max: ctx.index.getSettings().maxActiveSessions,
-    };
+    return snapshot();
   });
 }

@@ -1,23 +1,14 @@
-import type { ShellInfo } from '@claude-history/shared';
+import type { ShellInfo, ShellOpenRequest } from '@claude-history/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from './client.ts';
-
-/** What a shell is born at. The panel sends its real size the moment it attaches. */
-const FIRST_SIZE = { cols: 100, rows: 30 };
-
-export interface OpenShell {
-  command?: string;
-  messageUuid?: string;
-  elevated?: boolean;
-}
 
 export interface ShellsState {
   shells: ShellInfo[];
   blockedReason: string | null;
   selected: ShellInfo | null;
   select: (id: string) => void;
-  open: (shell: OpenShell) => void;
+  open: (shell: ShellOpenRequest) => void;
   opening: boolean;
   close: (id: string) => void;
   /** Why the last one asked for could not be opened or closed. */
@@ -46,7 +37,7 @@ export function useShells(sessionId: string): ShellsState {
     [queryClient, sessionId],
   );
   const { mutate: open, isPending } = useMutation({
-    mutationFn: (shell: OpenShell) => api.openShell(sessionId, { ...shell, ...FIRST_SIZE }),
+    mutationFn: (shell: ShellOpenRequest) => api.openShell(sessionId, shell),
     onMutate: () => setError(null),
     onSuccess: async (shell) => {
       await refresh();

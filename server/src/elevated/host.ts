@@ -41,10 +41,10 @@ import {
   HOST_ERROR_FILE,
   type HostToServer,
   isAllowedSpawn,
-  isShell,
   lineReader,
   type ServerToHost,
 } from './protocol.ts';
+import { endPty, type KillScope } from '../util/endPty.ts';
 
 /** With no terminal running and nothing said for this long, the host goes away. */
 const IDLE_EXIT_MS = 60_000;
@@ -52,10 +52,10 @@ const IDLE_EXIT_MS = 60_000;
 const PID_WAIT_MS = 5_000;
 
 const dataDir = argValue('--data-dir');
+
 interface Held {
   pty: IPty;
-  /** A PowerShell, whose windowed children outlive it — see `localChild` in `terminalScreen.ts`. */
-  shell: boolean;
+  kill: KillScope;
 }
 
 const ptys = new Map<string, Held>();
@@ -88,20 +88,10 @@ function isElevated(): boolean {
   return r.status === 0 && r.stdout.includes('S-1-16-12288');
 }
 
-function end({ pty, shell }: Held): void {
-  const pid = pty.pid;
-  try {
-    pty.kill();
-  } catch {
-    // Already gone.
-  }
-  if (pid > 0) spawnSync('taskkill', ['/pid', String(pid), ...(shell ? [] : ['/T']), '/F'], { windowsHide: true });
-}
-
 function killAll(): void {
   for (const [id, held] of ptys) {
     ptys.delete(id);
-    end(held);
+    endPty(held.pty, held.kill);
   }
 }
 
@@ -188,7 +178,7 @@ async function main(): Promise<void> {
       send({ t: 'spawn-failed', id: msg.id, message: err instanceof Error ? err.message : String(err) });
       return;
     }
-    ptys.set(msg.id, { pty, shell: isShell(msg.file) });
+    ptys.set(msg.id, { pty, kill: msg.kill });
     send({ t: 'spawned', id: msg.id, host });
 
     const since = Date.now();
@@ -232,7 +222,7 @@ async function main(): Promise<void> {
         const held = ptys.get(msg.id);
         if (!held) return;
         ptys.delete(msg.id);
-        end(held);
+        endPty(held.pty, held.kill);
         send({ t: 'exit', id: msg.id, code: null });
       }
     }),

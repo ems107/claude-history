@@ -7,14 +7,14 @@ import {
   UNBORN_GRACE_MINUTES,
 } from '@claude-history/shared';
 import type { AppConfig } from '../config.ts';
-import { cleanEnv, findClaudeCli } from '../util/launcher.ts';
+import { findClaudeCli } from '../util/launcher.ts';
 import type { ElevatedHost, TerminalChild } from './elevatedHost.ts';
 import type { SessionIndex } from './index.ts';
 import { pidAlive } from './live.ts';
-import { createLogger } from './logger.ts';
+import { createLogger, localIso } from './logger.ts';
 import { managedSettingsPath } from './retention.ts';
 import type { SessionChatService } from './sessionChat.ts';
-import { clampSize, loadNodePty, localIso, spawnLocal, type TerminalClient, TerminalScreen } from './terminalScreen.ts';
+import { clampSize, loadNodePty, screenEnv, spawnLocal, type TerminalClient, TerminalScreen } from './terminalScreen.ts';
 import {
   appHolderOf,
   atActiveSessionLimit,
@@ -222,7 +222,7 @@ export class SessionTerminalService implements TranscriptWriter {
       // fresh logon rather than this server's.
       this.starting.add(sessionId);
       try {
-        ({ child, host } = await this.elevatedHost.spawn(sessionId, cli, args, options));
+        ({ child, host } = await this.elevatedHost.spawn(sessionId, cli, args, { ...options, kill: 'tree' }));
       } finally {
         this.starting.delete(sessionId);
       }
@@ -506,10 +506,7 @@ function settingsTui(cwd: string, dataRoot: string): 'default' | 'fullscreen' | 
  * terminal opened here reads the file it just wrote. See [AI_RUNNING_CLAUDE.md].
  */
 function terminalEnv(config: AppConfig, cwd: string): Record<string, string> {
-  const env = { ...(cleanEnv() as Record<string, string>) };
-  env.TERM = 'xterm-256color';
-  env.COLORTERM = 'truecolor';
-  delete env.NO_COLOR;
+  const env = screenEnv();
   if (settingsTui(cwd, config.dataRoot) === 'fullscreen') env.CLAUDE_CODE_NO_FLICKER = '1';
   return env;
 }

@@ -1928,15 +1928,6 @@ export type TerminalServerMessage =
 
 // ---- The PowerShells of a session ----
 
-/** How many may be alive at once, across every session. */
-export const MAX_SHELLS = 20;
-
-/**
- * The longest block that can be run. Windows caps a command line at 32,767
- * characters and quoting can double what it escapes, so this stays under half.
- */
-export const MAX_SHELL_COMMAND_CHARS = 16_000;
-
 /** One PowerShell opened from a session, alive or keeping a dead one's output. */
 export interface ShellInfo {
   id: string;
@@ -1946,7 +1937,6 @@ export interface ShellInfo {
   /** The block it was opened to run, or null for one opened by hand. */
   command: string | null;
   running: boolean;
-  pid: number | null;
   /** Local ISO-8601 with offset. */
   startedAt: string;
   exit: TerminalExit | null;
@@ -1957,7 +1947,6 @@ export interface SessionShellsResponse {
   shells: ShellInfo[];
   /** Why another cannot be opened, in the words shown. Null when it can. */
   blockedReason: string | null;
-  elevatedBlockedReason: string | null;
 }
 
 export interface ShellOpenRequest {
@@ -1966,8 +1955,6 @@ export interface ShellOpenRequest {
   /** The message `command` was written in: it runs in the folder Claude was in then. */
   messageUuid?: string;
   elevated?: boolean;
-  cols: number;
-  rows: number;
 }
 
 // ---- What the app is running, and what may not happen while it is ----
@@ -2155,6 +2142,7 @@ export type GuardedAction =
   | 'update'
   | 'stopServer'
   | 'restartServer'
+  | 'uninstall'
   | 'clearCache'
   | 'restoreUserdata';
 
@@ -2168,6 +2156,7 @@ export const GUARDED_ACTION_LABELS: Record<GuardedAction, string> = {
   update: 'Installing an update',
   stopServer: 'Stopping the server',
   restartServer: 'Restarting the server',
+  uninstall: 'Uninstalling',
   clearCache: 'Clearing the cache',
   restoreUserdata: 'Restoring a copy of your data',
 };

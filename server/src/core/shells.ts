@@ -2,17 +2,28 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import type { ShellInfo } from '@claude-history/shared';
-import { MAX_SHELL_COMMAND_CHARS, MAX_SHELLS } from '@claude-history/shared';
 import { shellArgs } from '../elevated/protocol.ts';
-import { cleanEnv, findShell } from '../util/launcher.ts';
+import { findShell } from '../util/launcher.ts';
 import type { ElevatedHost, TerminalChild } from './elevatedHost.ts';
 import type { SessionIndex } from './index.ts';
 import { safeParse, streamLines } from './jsonl.ts';
-import { createLogger } from './logger.ts';
+import { createLogger, localIso } from './logger.ts';
 import type { SessionChatService } from './sessionChat.ts';
-import { clampSize, loadNodePty, localIso, spawnLocal, type TerminalClient, TerminalScreen } from './terminalScreen.ts';
+import { loadNodePty, screenEnv, spawnLocal, type TerminalClient, TerminalScreen } from './terminalScreen.ts';
 
 const log = createLogger('shell');
+
+/** How many may be alive at once, across every session. */
+const MAX_SHELLS = 20;
+
+/**
+ * The longest block that can be run. Windows caps a command line at 32,767
+ * characters and quoting can double what it escapes, so this stays under half.
+ */
+const MAX_COMMAND_CHARS = 16_000;
+
+/** What a shell is born at. The page sends its real size the moment it attaches. */
+const FIRST_SIZE = { cols: 100, rows: 30 };
 
 /** Primary device attributes, and what xterm.js answers to it. */
 const IDENTITY_QUERY = '\u001b[c';
@@ -35,8 +46,6 @@ export interface OpenShellRequest {
   /** The message the block was written in, whose folder it runs in. */
   messageUuid: string | null;
   elevated: boolean;
-  cols: number;
-  rows: number;
 }
 
 /**
@@ -80,36 +89,27 @@ export class ShellService {
   }
 
   blockedReason(sessionId: string): string | null {
-    if (!this.pty) return `The terminal backend could not be loaded: ${this.ptyError ?? 'unknown error'}`;
-    const cwd = this.chat.cwdOf(sessionId);
-    if (!cwd) return 'This session is not in the index.';
-    if (!fs.existsSync(cwd)) return `The session's folder no longer exists: ${cwd}`;
-    return this.limitReason();
-  }
-
-  elevatedBlockedReason(sessionId: string): string | null {
-    return this.blockedReason(sessionId) ?? this.elevatedHost.blockedReason();
+    return this.backendReason() ?? folderReason(this.chat.cwdOf(sessionId)) ?? this.limitReason();
   }
 
   /** Throws the reason when it cannot be opened, in the words the panel shows. */
   async open(request: OpenShellRequest): Promise<ShellInfo> {
     const { sessionId, command, elevated } = request;
     const cwd = await this.folderFor(request);
-    const blocked = this.limitReason() ?? (elevated ? this.elevatedHost.blockedReason() : null);
+    const blocked = this.backendReason() ?? this.limitReason() ?? (elevated ? this.elevatedHost.blockedReason() : null);
     if (blocked) throw new Error(blocked);
-    if (!this.pty) throw new Error(this.blockedReason(sessionId) ?? 'The terminal backend could not be loaded.');
-    if (command !== null && command.length > MAX_SHELL_COMMAND_CHARS) {
+    if (command !== null && command.length > MAX_COMMAND_CHARS) {
       throw new Error('This block is too long to be handed to PowerShell. Copy it into a script instead.');
     }
 
     const id = randomUUID();
     const file = findShell();
     const args = shellArgs(command);
-    const options = { cwd, env: shellEnv(), ...clampSize(request.cols, request.rows) };
+    const options = { cwd, env: screenEnv(), ...FIRST_SIZE };
     let child: TerminalChild;
     let host: string;
-    if (elevated) ({ child, host } = await this.elevatedHost.spawn(id, file, args, options));
-    else ({ child, host } = spawnLocal(this.pty, file, args, options, 'process'));
+    if (elevated) ({ child, host } = await this.elevatedHost.spawn(id, file, args, { ...options, kill: 'process' }));
+    else ({ child, host } = spawnLocal(this.pty!, file, args, options, 'process'));
 
     const shell: Shell = {
       id,
@@ -144,10 +144,7 @@ export class ShellService {
   }
 
   attach(id: string, client: TerminalClient): () => void {
-    const shell = this.shells.get(id);
-    if (shell) return shell.screen.attach(client);
-    client.sendJson({ t: 'error', message: 'This PowerShell is no longer open.' });
-    return () => {};
+    return this.shells.get(id)?.screen.attach(client) ?? (() => {});
   }
 
   write(id: string, data: string): void {
@@ -180,6 +177,10 @@ export class ShellService {
 
   // ---- internals ----
 
+  private backendReason(): string | null {
+    return this.pty ? null : `The terminal backend could not be loaded: ${this.ptyError ?? 'unknown error'}`;
+  }
+
   private limitReason(): string | null {
     if (this.running().length < MAX_SHELLS) return null;
     return `The app already has ${String(MAX_SHELLS)} PowerShells open. Close one first.`;
@@ -205,9 +206,9 @@ export class ShellService {
     }
     if (written) return written;
     const cwd = this.chat.cwdOf(sessionId);
-    if (!cwd) throw new Error('This session is not in the index.');
-    if (!fs.existsSync(cwd)) throw new Error(`The session's folder no longer exists: ${cwd}`);
-    return cwd;
+    const blocked = folderReason(cwd);
+    if (blocked) throw new Error(blocked);
+    return cwd!;
   }
 }
 
@@ -238,6 +239,11 @@ function answerIdentity(child: TerminalChild): TerminalChild {
   };
 }
 
+function folderReason(cwd: string | null): string | null {
+  if (!cwd) return 'This session is not in the index.';
+  return fs.existsSync(cwd) ? null : `The session's folder no longer exists: ${cwd}`;
+}
+
 function infoOf(s: Shell): ShellInfo {
   return {
     id: s.id,
@@ -246,7 +252,6 @@ function infoOf(s: Shell): ShellInfo {
     elevated: s.elevated,
     command: s.command,
     running: s.screen.running,
-    pid: s.screen.pid,
     startedAt: localIso(s.startedAt),
     exit: s.screen.exit,
   };
@@ -261,11 +266,3 @@ async function cwdOfMessage(filePath: string, uuid: string): Promise<string | nu
   return null;
 }
 
-/** `NO_COLOR` goes for the reason `terminalEnv` drops it: it describes whoever launched this server. */
-function shellEnv(): Record<string, string> {
-  const env = { ...(cleanEnv() as Record<string, string>) };
-  env.TERM = 'xterm-256color';
-  env.COLORTERM = 'truecolor';
-  delete env.NO_COLOR;
-  return env;
-}

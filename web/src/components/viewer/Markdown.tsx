@@ -116,7 +116,7 @@ function CodeBarRow({
     'shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-[var(--text-dim)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:cursor-default disabled:opacity-40';
   // On a phone, 40px tall and apart from each other: a thumb aiming at Copy must
   // not run the block.
-  const runButton = `${button} max-md:min-h-10 max-md:px-1.5 max-md:text-xs`;
+  const runButton = `${button} max-md:min-h-10 max-md:text-xs`;
   return (
     // `select-none`: a drag across a couple of blocks is how a reader takes the
     // code by hand, and it must not pick up "typescript ⧉ Copy" on the way.

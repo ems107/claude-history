@@ -147,15 +147,16 @@ function ShellView({
     active: true,
     path: `/api/shells/${shell.id}/ws`,
     mobile,
-    // On a phone the focus is the keyboard, and it would cover the output that
-    // Run was pressed to see.
-    autoFocus: autoFocus && !mobile,
+    // The effect below does it.
+    autoFocus: false,
     shiftEnter: SHIFT_ENTER_WIN32,
     onError: setLineError,
     onStale,
   });
-  // The event announcing a shell can beat the answer to the request that opened
-  // it, and then this is already mounted when it learns the shell is its own.
+  // An effect and not the hook's own focus on mount: the event announcing a shell
+  // can beat the answer to the request that opened it, and then this is already
+  // mounted when it learns the shell is its own. Never on a phone, where the focus
+  // is the keyboard and would cover the output that Run was pressed to see.
   useEffect(() => {
     if (autoFocus && !mobile) termRef.current?.focus();
   }, [autoFocus, mobile, termRef]);

@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import type { IPty } from '@lydell/node-pty';
 import type { TerminalExit } from '@claude-history/shared';
 import {
@@ -8,7 +7,9 @@ import {
   TERMINAL_MIN_ROWS,
 } from '@claude-history/shared';
 import type { TerminalChild } from './elevatedHost.ts';
-import { createLogger } from './logger.ts';
+import { endPty, type KillScope } from '../util/endPty.ts';
+import { cleanEnv } from '../util/launcher.ts';
+import { createLogger, localIso } from './logger.ts';
 
 const log = createLogger('terminal');
 
@@ -355,8 +356,7 @@ export function spawnLocal(
   file: string,
   args: string[],
   options: { cwd: string; env: Record<string, string>; cols: number; rows: number },
-  /** Whether closing it ends everything it started, or only the process itself. */
-  kill: 'tree' | 'process',
+  kill: KillScope,
 ): { child: TerminalChild; host: string } {
   const all = { name: 'xterm-256color', ...options };
   try {
@@ -369,7 +369,7 @@ export function spawnLocal(
 }
 
 /** A pseudo-console of our own, seen as the `TerminalChild` the service holds. */
-function localChild(pty: IPty, kill: 'tree' | 'process'): TerminalChild {
+function localChild(pty: IPty, kill: KillScope): TerminalChild {
   return {
     get pid() {
       return pty.pid;
@@ -382,23 +382,20 @@ function localChild(pty: IPty, kill: 'tree' | 'process'): TerminalChild {
     onExit: (listener) => {
       pty.onExit(({ exitCode }) => listener({ exitCode }));
     },
-    terminate: () => {
-      const pid = pty.pid;
-      try {
-        pty.kill();
-      } catch {
-        // Already gone.
-      }
-      // `claude` spawns children, and closing the pseudo-console does not
-      // reliably take them down with it. A shell is the opposite case: what it
-      // started with a window of its own — an editor, an IDE with unsaved work —
-      // has to outlive it, as it outlives a console window being closed.
-      if (pid > 0) {
-        const tree = kill === 'tree' ? ['/T'] : [];
-        spawnSync('taskkill', ['/pid', String(pid), ...tree, '/F'], { windowsHide: true });
-      }
-    },
+    terminate: () => endPty(pty, kill),
   };
+}
+
+/**
+ * The environment of anything drawn in our xterm. `NO_COLOR` goes because it
+ * describes whoever launched this server, not this terminal.
+ */
+export function screenEnv(): Record<string, string> {
+  const env = { ...(cleanEnv() as Record<string, string>) };
+  env.TERM = 'xterm-256color';
+  env.COLORTERM = 'truecolor';
+  delete env.NO_COLOR;
+  return env;
 }
 
 export function clampSize(cols: number, rows: number): { cols: number; rows: number } {
@@ -411,16 +408,4 @@ export function clampSize(cols: number, rows: number): { cols: number; rows: num
 function clamp(n: number, min: number, max: number): number {
   if (!Number.isFinite(n)) return min;
   return Math.min(max, Math.max(min, Math.round(n)));
-}
-
-/** Local ISO-8601 with offset — the shape every other date crossing this API uses. */
-export function localIso(d: Date): string {
-  const pad = (n: number): string => String(Math.abs(n)).padStart(2, '0');
-  const off = -d.getTimezoneOffset();
-  const sign = off >= 0 ? '+' : '-';
-  return (
-    `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
-    `T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` +
-    `${sign}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`
-  );
 }
