@@ -164,8 +164,10 @@ export function bindSoftKeyboard(term: Terminal): SoftKeyboard | null {
   const keepToTyped = () => {
     // Not without the focus, for WebKit's sake again: a caret's move is reported
     // late, and by then the user may be typing somewhere else.
-    if (composing || document.activeElement !== field) return;
-    if (!(get.call(field) as string).endsWith(ROOM)) put(field.value, open);
+    if (document.activeElement !== field) return;
+    // A composition's caret is left alone, but Select all can come in the middle of one.
+    if (composing && field.selectionStart === field.selectionEnd) return;
+    if (!composing && !(get.call(field) as string).endsWith(ROOM)) put(field.value, open);
     const { selectionStart: from, selectionEnd: to } = field;
     if (borrowed && from === to) startOver();
     const end = field.value.length;
