@@ -15,7 +15,7 @@ import { PasteBox, SHIFT_ENTER_WIN32, TerminalKeys, useTerminalScreen } from './
  * `exit`, or with the server.
  */
 export function ShellsPanel({ state }: { state: ShellsState }) {
-  const { shells, blockedReason, selected, select, open, opening, close, error, refresh, justOpened } = state;
+  const { shells, blockedReason, selected, select, open, opening, close, error, refresh, focusRequest } = state;
   return (
     <div className="flex h-full flex-col gap-2 p-2">
       <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -56,7 +56,7 @@ export function ShellsPanel({ state }: { state: ShellsState }) {
         </div>
       )}
       {selected ? (
-        <ShellView key={selected.id} shell={selected} autoFocus={selected.id === justOpened} onStale={refresh} />
+        <ShellView key={selected.id} shell={selected} focusRequest={focusRequest?.id === selected.id ? focusRequest : null} onStale={refresh} />
       ) : (
         !opening && (
           <p className="text-xs text-[var(--text-dim)]">
@@ -128,11 +128,11 @@ function ShellTab({
 
 function ShellView({
   shell,
-  autoFocus,
+  focusRequest,
   onStale,
 }: {
   shell: ShellInfo;
-  autoFocus: boolean;
+  focusRequest: ShellsState['focusRequest'];
   onStale: () => void;
 }) {
   const mobile = useIsMobile();
@@ -156,10 +156,10 @@ function ShellView({
   // An effect and not the hook's own focus on mount: the event announcing a shell
   // can beat the answer to the request that opened it, and then this is already
   // mounted when it learns the shell is its own. Never on a phone, where the focus
-  // is the keyboard and would cover the output that Run was pressed to see.
+  // is the keyboard and would cover the output somebody came to see.
   useEffect(() => {
-    if (autoFocus && !mobile) termRef.current?.focus();
-  }, [autoFocus, mobile, termRef]);
+    if (focusRequest && !mobile) termRef.current?.focus();
+  }, [focusRequest, mobile, termRef]);
   const barButton =
     'shrink-0 cursor-pointer rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40 max-md:min-h-10 max-md:min-w-10';
 

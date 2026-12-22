@@ -14,8 +14,11 @@ export interface ShellsState {
   /** Why the last one asked for could not be opened or closed. */
   error: string | null;
   refresh: () => void;
-  /** The shell this page has just opened, which is the one that takes the keys. */
-  justOpened: string | null;
+  /**
+   * The shell this page has just opened or picked, which takes the keys. A new
+   * object each time, so picking the one already shown gives them back to it.
+   */
+  focusRequest: { id: string } | null;
 }
 
 /** The PowerShells of one session. Kept fresh by `shells-changed` in `useEvents`. */
@@ -23,7 +26,7 @@ export function useShells(sessionId: string): ShellsState {
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: ['shells', sessionId], queryFn: () => api.shells(sessionId) });
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [justOpened, setJustOpened] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ id: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The page is not remounted between sessions, so an answer can arrive with
   // another one on screen — an elevated shell takes seconds to open.
@@ -31,9 +34,14 @@ export function useShells(sessionId: string): ShellsState {
   onScreen.current = sessionId;
   useEffect(() => {
     setSelectedId(null);
-    setJustOpened(null);
+    setFocusRequest(null);
     setError(null);
   }, [sessionId]);
+
+  const select = useCallback((id: string) => {
+    setSelectedId(id);
+    setFocusRequest({ id });
+  }, []);
 
   const refresh = useCallback(
     () => queryClient.invalidateQueries({ queryKey: ['shells', sessionId] }),
@@ -45,8 +53,7 @@ export function useShells(sessionId: string): ShellsState {
     onSuccess: async (shell) => {
       await queryClient.invalidateQueries({ queryKey: ['shells', shell.sessionId] });
       if (onScreen.current !== shell.sessionId) return;
-      setSelectedId(shell.id);
-      setJustOpened(shell.id);
+      select(shell.id);
     },
     onError: (err: Error, asked) => {
       if (onScreen.current === asked.sessionId) setError(err.message);
@@ -78,12 +85,12 @@ export function useShells(sessionId: string): ShellsState {
     shells,
     blockedReason: query.data?.blockedReason ?? null,
     selected,
-    select: setSelectedId,
+    select,
     open,
     opening: opening.isPending && opening.variables.sessionId === sessionId,
     close: (id) => requestClose({ sessionId, id }),
     error,
     refresh: () => void refresh(),
-    justOpened,
+    focusRequest,
   };
 }
