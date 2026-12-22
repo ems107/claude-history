@@ -1391,7 +1391,7 @@ Last, the reason all this exists: `pnpm package`, install over the current relea
 With two throwaway `haiku` sessions open in terminals, a PowerShell on one of them and a terminal on `/new` with nothing typed:
 
 - a plain apply is **409**; with `reopenSessions` it goes ahead, and a zip whose size does not match fails with everything still open;
-- a terminal where `/clear` was run and a prompt sent after it comes back on the new conversation, under its own page;
+- a terminal where `/clear` was run and a prompt sent after it comes back on the new conversation, under its own page; with no prompt sent after it, on the session it was started with;
 - a session opened during the download comes back with the rest. New pids, the conversation on screen, no PowerShell and no unborn session;
 - `update.log` must say the old server *is gone* after a couple of seconds, never *still alive after 30s*;
 - a hand-written `reopen-sessions.json` before a start: one 20 minutes old and one that does not parse open nothing, one naming an unknown id raises the amber notice, and so does one whose transcript no `claude` can resume; the file is gone every time. With another program holding the port, the start fails and the file stays. With `"elevated": true`, on the dev instance, the terminal comes back elevated with no prompt.

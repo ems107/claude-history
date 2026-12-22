@@ -362,17 +362,29 @@ export class SessionTerminalService implements TranscriptWriter {
       .filter((p) => p.screen.running)
       .map((p) => ({ sessionId: this.conversationOf(p.sessionId), elevated: p.elevated, ...p.screen.size }));
     const starting = [...this.starting].map(([sessionId, size]) => ({ sessionId, elevated: true, ...size }));
-    return [...live, ...starting].filter((s) => this.hasConversation(s.sessionId));
+    // One per conversation: a `/clear` can take a terminal to one that another
+    // terminal has open. The elevated one stays, being the harder to get back.
+    const byConversation = new Map<string, SessionToReopen>();
+    for (const s of [...live, ...starting]) {
+      if (this.hasConversation(s.sessionId) && (s.elevated || !byConversation.has(s.sessionId))) {
+        byConversation.set(s.sessionId, s);
+      }
+    }
+    return [...byConversation.values()];
   }
 
   /**
    * The conversation this session's terminal is on now. `/clear` and `/resume`
    * move the CLI to another one without ending the process, and the terminal
    * goes on being the first one's: only the pid file says where it went.
+   *
+   * One that was cleared and not written in since has nothing on disk yet, so
+   * the answer is still the session it was started with.
    */
   conversationOf(sessionId: string): string {
     const p = this.procs.get(sessionId);
-    return (p && this.liveEntryOf(p)?.sessionId) ?? sessionId;
+    const current = p && this.liveEntryOf(p)?.sessionId;
+    return current && this.hasConversation(current) ? current : sessionId;
   }
 
   private liveEntryOf(p: TerminalProcess) {

@@ -187,7 +187,7 @@ Six actions destroy a live `claude` this app started, and the page they are pres
 
 - **Everything stays open until the handover.** A download that fails, or a checksum that does not match, has closed nothing.
 - **What comes back is whatever is alive at the handover**, not the list the dialog showed. A session opened during the download would otherwise just die, and that holds for an update that found nothing open too. From that moment nothing more can be started.
-- **It is the conversation the terminal is ON**, not the one it was started with: `/clear` and `/resume` move the CLI to another session under the same pid, and `~/.claude/sessions` is where that is read (`conversationOf`). It comes back under that session's own page.
+- **It is the conversation the terminal is ON**, not the one it was started with: `/clear` and `/resume` move the CLI to another session under the same pid, and `~/.claude/sessions` is where that is read (`conversationOf`). It comes back under that session's own page. One that was cleared and not written in since comes back on the session it was started with, because the new one has nothing on disk yet.
 - **The cap does not apply to them**: they were running, and lowering it closes nothing.
 - **A session with no first message yet does not come back**: with no transcript there is nothing to `--resume`. The dialog says so on its row (`reopenable`).
 - **The server starts them as soon as it listens, and not before**: a version that cannot listen leaves the list for the one the helper rolls back to.
