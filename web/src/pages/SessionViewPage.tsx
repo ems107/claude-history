@@ -16,13 +16,14 @@ import {
 } from '@claude-history/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { api } from '../api/client.ts';
 import { useNotifications } from '../api/useNotifications.ts';
 import { useReadMarks } from '../api/useReadMarks.ts';
 import { useShells } from '../api/useShells.ts';
 import { draftSessionDetail } from '../lib/draftSession.ts';
 import { FILE_PARAM, type FileRef, formatFileRef, normalisePath, parseFileRef } from '../lib/fileRefs.ts';
+import { handover } from '../lib/handover.ts';
 import { collectMentionedFiles, filterMentions } from '../lib/mentionedFiles.ts';
 import { useFoldState } from '../lib/folding.ts';
 import { anchorOfKey, focusKeyAt, isJumpControl, parseHighlight, setHighlightTerms, TOOL_PARAM } from '../lib/highlight.ts';
@@ -33,7 +34,7 @@ import { buildToolCallIndex } from '../lib/toolCalls.ts';
 import { isFromTerminal } from '../lib/terminalPrefs.ts';
 import { turnActivity } from '../lib/turnActivity.ts';
 import { useInspector } from '../lib/inspector.ts';
-import { useBackDismiss, useHideOnScroll, useIsMobile, useIsTyping } from '../lib/mobile.ts';
+import { useBackDismiss, useHideOnScroll, useIsMobile, useIsTyping, useTerminalNeedsRoom } from '../lib/mobile.ts';
 import { useColumnWidth, useSideLayout } from '../lib/sideColumns.ts';
 import { useReadingPrefs } from '../lib/readingPrefs.ts';
 import { useViewPrefs, WIDTH_FULL, ZOOM_DEFAULT } from '../lib/viewPrefs.ts';
@@ -226,26 +227,18 @@ export function SessionViewPage() {
    * focus has to be given back to it — nothing else on this page asks for it,
    * and a session opened to be read never does.
    *
-   * **Once.** The router keeps the state with the entry, so coming back to this
-   * session, or reloading it, would hand it over again and open a terminal that
-   * had been put away.
+   * Once: the next session shown by this page, or this one again after it, is
+   * one being read.
    */
-  const { state: arrival } = useLocation();
-  const [handedOverId] = useState(() =>
-    (arrival as { focusTerminal?: boolean } | null)?.focusTerminal === true ? id : null,
-  );
+  const [handedOverId, setHandedOverId] = useState(handover.sessionId);
   const handedOver = handedOverId === id;
   useEffect(() => {
-    const entry = window.history.state as { usr?: { focusTerminal?: boolean } } | null;
-    if (entry?.usr?.focusTerminal) window.history.replaceState({ ...entry, usr: null }, '');
-  }, []);
+    handover.sessionId = null;
+    if (!handedOver) setHandedOverId(null);
+  }, [handedOver]);
   /**
-   * A terminal has filled the window.
-   *
-   * The page has to know because the slot below is `position: sticky`, which
-   * creates a stacking context: a full-screen panel rendered inside it cannot
-   * out-number anything outside, and the follow pill went straight over it.
-   * Lifting the whole slot is the only place that can be fixed from.
+   * Where the terminal ends, and whether it is over the conversation: then the
+   * follow pill has nothing to follow, and the header stays on screen.
    */
   const [terminalLayout, setTerminalLayout] = useState({ full: false, open: false, height: 0, rightGap: 0 });
   // The terminal reports from a ResizeObserver, so this fires on every pixel of
@@ -327,6 +320,8 @@ export function SessionViewPage() {
    * that. It stays out of the URL: it is a gesture, not part of the link.
    */
   const [jumpNonce, setJumpNonce] = useState(0);
+  /** The jumps of the conversation alone: `jumpNonce` counts a subagent's as well. */
+  const [jumps, setJumps] = useState(0);
   // Memoised on the querystring so the identity is stable: the viewer's deep-link
   // effect must fire for the link, not for a re-render.
   const highlight = useMemo(() => parseHighlight(searchParams), [searchParams]);
@@ -424,6 +419,7 @@ export function SessionViewPage() {
         { replace: true },
       );
       setJumpNonce((n) => n + 1);
+      setJumps((n) => n + 1);
     },
     [setSearchParams],
   );
@@ -1029,6 +1025,7 @@ export function SessionViewPage() {
    * before would arrive folded over a conversation scrolled to 0, with the
    * strip below it standing empty because there is nothing above to fill it.
    */
+  const terminalNeedsRoom = useTerminalNeedsRoom();
   const revealHeader = headerFold.reveal;
   useEffect(() => {
     revealHeader();
@@ -1041,6 +1038,10 @@ export function SessionViewPage() {
    * goes, and comes back when the keyboard does.
    */
   const typing = useIsTyping();
+  /** The header, folded away: read past, on a phone, or in the way of a terminal. */
+  const headerAway = terminalLayout.full ? terminalNeedsRoom : mobile && headerFold.hidden;
+  /** Changes whenever the page goes to something in the conversation ([useGiveWay]). */
+  const lookingAt = `${msg ?? ''} ${tool ?? ''} ${String(jumps)} ${String(finder.asked)}`;
 
   /** Written by CLI 2.1.303 or later: its replies know the request they answered. */
   const hasRequests = useMemo(
@@ -1173,7 +1174,9 @@ export function SessionViewPage() {
       else if (revFileParam) closeRevisionFile();
       else if (inspector.open !== null) inspector.close();
       else if (finder.isOpen) finder.close();
-      else navigate(-1);
+      // Over a terminal that fills the page it is one keystroke away from being
+      // the CLI's, where it cancels a turn: it must not leave the session.
+      else if (!terminalLayout.full) navigate(-1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1189,6 +1192,7 @@ export function SessionViewPage() {
     inspector,
     finder.isOpen,
     finder.close,
+    terminalLayout.full,
     navigate,
   ]);
 
@@ -1568,7 +1572,7 @@ export function SessionViewPage() {
           />
         );
       case 'shells':
-        return <ShellsPanel state={shells} />;
+        return <ShellsPanel state={shells} yieldTo={lookingAt} />;
       case 'plan':
         return (
           <PlanPanel
@@ -1689,14 +1693,16 @@ export function SessionViewPage() {
             right answer rather than a shame: a session squeezed that far is
             being squeezed on purpose, and a button that is temporarily out of
             reach costs one drag to get back. It clips nothing that matters:
-            `position: fixed` escapes it, so the hover cards, the image overlay
-            and the terminal's full screen are untouched, and the two header
+            `position: fixed` escapes it, so the hover cards and the image
+            overlay are untouched, and the two header
             menus open downward INSIDE the box. */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <div
             ref={setHeaderBox}
-            className={mobile ? 'shrink-0 transition-[margin-top] duration-200 ease-out' : 'shrink-0'}
-            style={mobile && headerFold.hidden ? { marginTop: -headerHeight } : undefined}
+            // Not transitioned under a terminal that fills the page: it is measured
+            // on every frame, and each one is another size for the CLI to repaint at.
+            className={mobile && !terminalLayout.full ? 'shrink-0 transition-[margin-top] duration-200 ease-out' : 'shrink-0'}
+            style={headerAway ? { marginTop: -headerHeight } : undefined}
             // Anything that opens while it is tucked away — the title editor,
             // the ⋮ sheet — needs it back, and the sheet is `fixed` so only the
             // first of those would have been off screen.
@@ -1760,6 +1766,9 @@ export function SessionViewPage() {
             // width below cannot disagree about it.
             style={{ '--conv-box': `calc(100vw - ${convGutter}px)` } as React.CSSProperties}
           >
+            {/* A box of its own around the conversation and the inspector: it is
+                what a PowerShell filling the page fills. The rail stays outside. */}
+            <div className="relative flex min-w-0 flex-1">
             <div className="flex min-w-0 flex-1 flex-col">
               {/* Inside the column, not above it: at full width it would run
                   under the inspector, and what it searches is the conversation. */}
@@ -1841,7 +1850,7 @@ export function SessionViewPage() {
                 className="mx-auto flex min-h-full flex-col max-md:transition-[margin-top] max-md:duration-200 max-md:ease-out"
                 style={{
                   maxWidth: mobile || view.width === WIDTH_FULL ? undefined : `${view.width}px`,
-                  marginTop: mobile && headerFold.hidden ? headerHeight : undefined,
+                  marginTop: headerAway ? headerHeight : undefined,
                 }}
               >
                 <div
@@ -1917,7 +1926,10 @@ export function SessionViewPage() {
                   <div
                     ref={follow.footerRef}
                     data-sticky-bottom
-                    className={`sticky bottom-0 mt-auto pt-6 ${terminalLayout.full ? 'z-50' : ''}`}
+                    // Not sticky under a terminal that fills the page, which is placed
+                    // against the box around the scroller: sticky would be a nearer one.
+                    // In CSS so that no frame has one without the other.
+                    className="sticky bottom-0 mt-auto pt-6 has-data-terminal-full:static"
                     onClick={(e) => e.stopPropagation()}
                   >
                     {/* The two modes share this slot and everything it imposes.
@@ -1930,6 +1942,8 @@ export function SessionViewPage() {
                         columnWidth={mobile ? undefined : columnWidth}
                         autoFocus={handedOver}
                         onLayout={onTerminalLayout}
+                        live={liveInfo}
+                        yieldTo={lookingAt}
                       />
                     ) : (
                       <Composer
@@ -1959,7 +1973,7 @@ export function SessionViewPage() {
                 the row's amber pulse and its hover says what is being waited
                 for, because "is anything more coming" is then answered by the
                 reader, not by Claude. */}
-            {!(mobile && typing) && (
+            {!(mobile && typing) && !terminalLayout.full && (
             <FollowBottomButton
               following={follow.following}
               toggle={follow.toggle}
@@ -1980,6 +1994,7 @@ export function SessionViewPage() {
             >
               {panel}
             </Inspector>
+            </div>
             {!mobile && <InspectorRail inspector={inspector} />}
           </div>
         </div>

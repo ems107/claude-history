@@ -47,7 +47,7 @@ export const TERMINAL_HEIGHT_MIN = 180;
  * straddling its top edge) and the 24 px fade it draws ABOVE itself, which is
  * how the conversation stops at the panel instead of running under it. At the
  * ceiling the panel is therefore exactly as tall as it can be while still being
- * a panel in a conversation. Wanting more than that is wanting `⤢ full screen`,
+ * a panel in a conversation. Wanting more than that is wanting *Maximise*,
  * which is a different thing and does not have to fit inside the scroller to do
  * it.
  */
@@ -114,7 +114,7 @@ export const TERMINAL_FONT_MIN = 8;
  */
 export const TERMINAL_FONT_MAX = 24;
 /** xterm's own default, and what every terminal here was before it could be changed. */
-export const TERMINAL_FONT_DEFAULT = 12;
+const TERMINAL_FONT_DEFAULT = 12;
 
 function clampFont(px: number): number {
   if (!Number.isFinite(px)) return TERMINAL_FONT_DEFAULT;

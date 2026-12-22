@@ -3,10 +3,14 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TerminalServerMessage } from '@claude-history/shared';
+import { ArrowIcon, EnterIcon, PasteIcon } from '../icons.tsx';
+import { mainButton, quietButton } from './TerminalFooter.tsx';
 import { ACCENT_EVENT } from '../../lib/appIdentity.ts';
 import { bindSoftKeyboard, type SoftKeyboard } from '../../lib/softKeyboard.ts';
+import { pressFeedback, stepFeedback } from '../../lib/haptics.ts';
+import { keepKeyboard } from '../../lib/mobile.ts';
 import { getTerminalFontSize, stepTerminalFontSize, useTerminalFontSize } from '../../lib/terminalPrefs.ts';
 
 /**
@@ -47,60 +51,33 @@ function themeFrom(el: HTMLElement): Record<string, string> {
  *
  * Esc, Tab, Ctrl and the arrows are not conveniences here: without them a CLI
  * cannot be answered at all — no interrupt, no menu dismissed, no history
- * walked, no completion. `|`, `~`, `-` and `/` are on the soft keyboard's
- * second page and used constantly, so they are worth a tap each.
+ * walked, no completion. `|`, `~` and `/` are on the soft keyboard's second page
+ * and used constantly, so they are worth a tap each.
  *
  * Everything goes through `term.input()`, which is xterm's own way of saying
  * "this arrived from the user": it fires `onData`, so it takes the same path up
  * the socket as a keystroke, sticky Ctrl and all, and nothing here needs to know
  * a socket exists.
  *
- * `onPointerDown` with `preventDefault`, not `onClick`: a tap on a button would
- * otherwise take the focus off the terminal, which on Android closes the
- * keyboard — so the bar would put a key through and dismiss the keyboard in the
- * same gesture, every time.
  */
 interface Key {
-  label: string;
+  label: ReactNode;
   data: string;
   title: string;
 }
 
-/** First on the row, because it is the key a CLI dialog is answered NO with. */
 const ESC: Key = { label: 'Esc', data: '\u001b', title: 'Escape' };
-/** After the modifiers, because Shift+Tab is what it is most often pressed with. */
 const TAB: Key = { label: 'Tab', data: '\t', title: 'Tab — completion, and Shift+Tab cycles the CLI’s modes' };
-/**
- * After Tab, and it is here for the SHIFT rather than for the Enter.
- *
- * A soft keyboard has an Enter of its own; what it has no way of sending is a
- * shifted one, which in Claude Code is a newline rather than the prompt being
- * submitted. So this is the other key the modifiers are pressed with, and the
- * armed Shift is what it exists to be the target of ([applyMods]).
- *
- * It is also, deliberately, the key that runs off the edge first at 360px — the
- * only one on the row the soft keyboard already has, so the feature survives
- * the button being off screen: arm Shift here, press the keyboard's own Enter,
- * same path.
- */
-const ENTER: Key = {
-  label: 'Enter',
-  data: '\r',
-  title: 'Enter — and Shift+Enter is a newline instead of sending the prompt',
-};
-
-/** The rest, in the order a thumb reaches for them. */
-const TERMINAL_KEYS: Key[] = [
-  { label: '↑', data: '\u001b[A', title: 'Up — the previous command' },
-  { label: '↓', data: '\u001b[B', title: 'Down' },
-  { label: '←', data: '\u001b[D', title: 'Left' },
-  { label: '→', data: '\u001b[C', title: 'Right' },
-  { label: '^C', data: '\u0003', title: 'Ctrl+C — interrupt' },
-  { label: '|', data: '|', title: 'Pipe' },
-  { label: '~', data: '~', title: 'Tilde' },
-  { label: '-', data: '-', title: 'Hyphen' },
-  { label: '/', data: '/', title: 'Slash' },
-];
+/** The one that sends: the keyboard's own breaks the line where this is drawn. */
+const ENTER: Key = { label: 'Enter', data: '\r', title: 'Enter — sends the prompt, or confirms a menu' };
+const UP: Key = { label: <ArrowIcon className="size-[18px]" />, data: '\u001b[A', title: 'Up — the previous command' };
+const DOWN: Key = { label: <ArrowIcon className="size-[18px] rotate-180" />, data: '\u001b[B', title: 'Down' };
+const LEFT: Key = { label: <ArrowIcon className="size-[18px] -rotate-90" />, data: '\u001b[D', title: 'Left' };
+const RIGHT: Key = { label: <ArrowIcon className="size-[18px] rotate-90" />, data: '\u001b[C', title: 'Right' };
+const INTERRUPT: Key = { label: '^C', data: '\u0003', title: 'Ctrl+C — interrupt' };
+const PIPE: Key = { label: '|', data: '|', title: 'Pipe' };
+const TILDE: Key = { label: '~', data: '~', title: 'Tilde' };
+const SLASH: Key = { label: '/', data: '/', title: 'Slash — Claude Code’s commands' };
 
 /** The three the bar holds for the next key. See [applyMods]. */
 type Mod = 'ctrl' | 'alt' | 'shift';
@@ -236,28 +213,30 @@ function applyMods(data: string, mods: Mods, shiftEnter: string | null): string 
 export function PasteBox({ onSend, onCancel }: { onSend: (text: string) => void; onCancel: () => void }) {
   const [text, setText] = useState('');
   return (
-    <div className="flex shrink-0 flex-col gap-2 border-t border-[var(--accent-dim)] bg-[var(--bg-raised)] p-2">
+    <div className="flex shrink-0 flex-col gap-2 border-t border-[var(--border)] bg-[var(--bg-raised)] p-2">
       <textarea
         autoFocus
         value={text}
         onChange={(e) => setText(e.target.value)}
         rows={2}
         placeholder="Long-press here and choose Paste, then Send"
-        className="w-full resize-none rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 font-mono text-sm text-[var(--text)] outline-none placeholder:text-[var(--text-dim)] focus:border-[var(--accent-dim)]"
+        className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 font-mono text-sm text-[var(--text)] outline-none placeholder:text-[var(--text-dim)] focus:border-[var(--accent-dim)]"
       />
       <div className="flex items-center gap-2">
         <button
           type="button"
+          onPointerDown={pressFeedback}
           onClick={onCancel}
-          className="min-h-10 flex-1 rounded border border-[var(--border)] px-3 text-sm text-[var(--text-dim)]"
+          className={`${quietButton} flex-1`}
         >
           Cancel
         </button>
         <button
           type="button"
           disabled={text === ''}
+          onPointerDown={pressFeedback}
           onClick={() => onSend(text)}
-          className="min-h-10 flex-1 rounded border border-[var(--accent-dim)] px-3 text-sm text-[var(--accent)] disabled:opacity-40"
+          className={`${mainButton} flex-1`}
         >
           Send to the terminal
         </button>
@@ -266,68 +245,103 @@ export function PasteBox({ onSend, onCancel }: { onSend: (text: string) => void;
   );
 }
 
-/**
- * How far a finger may travel between going down and coming up and still be a
- * tap rather than a scroll. The row is wider than the screen, so the commonest
- * gesture over these buttons is a drag ACROSS them; firing on `pointerdown`
- * meant every attempt to reach `/` typed an `Esc` on the way.
- */
-const TAP_SLOP_PX = 10;
+/** How long a key is held before it repeats, and how often it does. */
+const REPEAT_AFTER_MS = 400;
+const REPEAT_EVERY_MS = 60;
+
+/** What a key looks like: what it types, what it does, or the one that sends. */
+type Tone = 'types' | 'does' | 'sends';
+const TONE: Record<Tone, string> = {
+  types: 'bg-[var(--border)] text-[17px] text-[var(--text)]',
+  does: 'bg-[var(--bg-hover)] text-xs text-[var(--text)]/80',
+  sends: 'bg-[var(--accent)] text-[11px] text-[var(--accent-ink)]',
+};
 
 /**
  * One key on the accessory bar.
  *
- * **It fires on the way UP, not on the way down**, and only if the finger has
- * not travelled — see `TAP_SLOP_PX`. `preventDefault` still goes on the way
- * down, and that is what it is for: it stops the press taking focus off the
- * terminal, which on Android closes the keyboard. It does not stop the row
- * scrolling; `touch-action` decides that, and this row is left free to pan.
- *
- * **One width for one kind of key.** A glyph key is a fixed square, so ↑ and ←
- * are the same size however differently the font draws them — the arrows came
- * out three pixels apart when the width was left to the text. A word key takes
- * the same height and floor with padding around its label.
+ * **It fires on the way UP**, with the finger still on it, so a press that lands
+ * on the wrong key can be slid off it. The way down leaves the phone's keyboard as
+ * it is ([keepKeyboard]). Not a `click`, which a slow press on Android does not end in. A key
+ * that `repeats` goes on firing while it is held, as an arrow does on any
+ * keyboard.
  */
 function TerminalKey({
-  label,
+  children,
   title,
-  active,
+  tone = 'does',
+  active = false,
+  repeats = false,
+  className = 'h-10',
   onPress,
 }: {
-  label: string;
+  children: ReactNode;
   title: string;
+  tone?: Tone;
+  /** A modifier that is held for the next key. */
   active?: boolean;
+  repeats?: boolean;
+  className?: string;
   onPress: () => void;
 }) {
-  const from = useRef<{ id: number; x: number; y: number } | null>(null);
-  // Two characters or fewer is a glyph: a fixed square. Anything longer is a
-  // word, and gets the same floor with room around it.
-  const shape = label.length <= 2 ? 'w-11' : 'min-w-11 px-3';
+  const press = useRef<{ id: number; timer?: number; repeated: boolean } | null>(null);
+  const [pressed, setPressed] = useState(false);
+  const latest = useRef(onPress);
+  latest.current = onPress;
+  const end = () => {
+    window.clearTimeout(press.current?.timer);
+    press.current = null;
+    setPressed(false);
+  };
+  useEffect(() => () => window.clearTimeout(press.current?.timer), []);
   return (
     <button
       type="button"
       title={title}
+      aria-label={title}
+      aria-pressed={active || undefined}
       onPointerDown={(e) => {
-        e.preventDefault();
-        from.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        keepKeyboard(e);
+        if (e.button !== 0) return;
+        end();
+        // A mouse let go of outside the key would never be heard otherwise.
+        e.currentTarget.setPointerCapture(e.pointerId);
+        const mine: NonNullable<typeof press.current> = { id: e.pointerId, repeated: false };
+        press.current = mine;
+        setPressed(true);
+        pressFeedback();
+        if (!repeats) return;
+        const again = () => {
+          mine.repeated = true;
+          stepFeedback();
+          latest.current();
+          mine.timer = window.setTimeout(again, REPEAT_EVERY_MS);
+        };
+        mine.timer = window.setTimeout(again, REPEAT_AFTER_MS);
+      }}
+      onPointerMove={(e) => {
+        if (press.current?.id !== e.pointerId) return;
+        const box = e.currentTarget.getBoundingClientRect();
+        if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) end();
       }}
       onPointerUp={(e) => {
-        const start = from.current;
-        from.current = null;
-        if (!start || start.id !== e.pointerId) return;
-        if (Math.abs(e.clientX - start.x) > TAP_SLOP_PX || Math.abs(e.clientY - start.y) > TAP_SLOP_PX) return;
-        onPress();
+        const mine = press.current;
+        end();
+        if (mine?.id === e.pointerId && !mine.repeated) onPress();
       }}
-      onPointerCancel={() => {
-        from.current = null;
+      onPointerCancel={end}
+      // Without the capture the release may never be heard, and it would repeat for ever.
+      onLostPointerCapture={end}
+      onContextMenu={(e) => e.preventDefault()}
+      // A press with no pointer: a keyboard's Space on it, a screen reader.
+      onClick={(e) => {
+        if (e.detail === 0) onPress();
       }}
-      className={`flex h-10 shrink-0 items-center justify-center rounded border font-mono text-sm active:bg-[var(--bg-hover)] active:text-[var(--text)] ${shape} ${
-        active
-          ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'
-          : 'border-[var(--border)] text-[var(--text-dim)]'
-      }`}
+      className={`flex min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg font-medium shadow-[0_1px_0_rgb(0_0_0/0.4)] select-none ${
+        active ? 'bg-[var(--accent)]/25 text-xs text-[var(--accent)]' : TONE[tone]
+      } ${pressed ? 'translate-y-px shadow-none brightness-125' : ''} ${className}`}
     >
-      {label}
+      {children}
     </button>
   );
 }
@@ -339,9 +353,8 @@ const MOD_TITLE: Record<Mod, string> = {
 };
 
 /**
- * The row, in the order a thumb wants it: the way out, the three modifiers,
- * the two keys they are most often pressed with, the paste this page cannot do
- * any other way, then movement, then punctuation the soft keyboard buries.
+ * The keys, all of them in sight: two rows of seven, with the arrows where a
+ * keyboard has them, and the Enter beside both, because it is the one that sends.
  */
 export function TerminalKeys({
   onKey,
@@ -354,28 +367,48 @@ export function TerminalKeys({
   onMod: (mod: Mod) => void;
   onPaste: () => void;
 }) {
+  const key = (k: Key, tone: Tone = 'does') => (
+    <TerminalKey title={k.title} tone={tone} onPress={() => onKey(k.data)}>
+      {k.label}
+    </TerminalKey>
+  );
+  const arrow = (k: Key) => (
+    <TerminalKey title={k.title} tone="types" repeats onPress={() => onKey(k.data)}>
+      {k.label}
+    </TerminalKey>
+  );
+  const mod = (m: Mod, label: string) => (
+    <TerminalKey title={MOD_TITLE[m]} active={mods[m]} onPress={() => onMod(m)}>
+      {label}
+    </TerminalKey>
+  );
   return (
-    <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-t border-[var(--border)] bg-[var(--bg-raised)] px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      <TerminalKey label={ESC.label} title={ESC.title} onPress={() => onKey(ESC.data)} />
-      {(['ctrl', 'alt', 'shift'] as const).map((mod) => (
+    <div className="flex shrink-0 touch-none gap-1.5 border-t border-[var(--border)] bg-[var(--bg-raised)] px-2.5 pt-2 pb-1.5">
+      <div className="grid min-w-0 flex-1 grid-cols-7 gap-1.5">
+        {key(ESC)}
+        {mod('ctrl', 'Ctrl')}
+        {mod('alt', 'Alt')}
+        {key(SLASH, 'types')}
+        {key(PIPE, 'types')}
+        {arrow(UP)}
         <TerminalKey
-          key={mod}
-          label={mod === 'ctrl' ? 'Ctrl' : mod === 'alt' ? 'Alt' : 'Shift'}
-          title={MOD_TITLE[mod]}
-          active={mods[mod]}
-          onPress={() => onMod(mod)}
-        />
-      ))}
-      <TerminalKey label={TAB.label} title={TAB.title} onPress={() => onKey(TAB.data)} />
-      <TerminalKey label={ENTER.label} title={ENTER.title} onPress={() => onKey(ENTER.data)} />
-      <TerminalKey
-        label="Paste"
-        title="Paste — opens a box to paste into, because a page served over plain HTTP cannot read the clipboard"
-        onPress={onPaste}
-      />
-      {TERMINAL_KEYS.map((k) => (
-        <TerminalKey key={k.label} label={k.label} title={k.title} onPress={() => onKey(k.data)} />
-      ))}
+          title="Paste — opens a box to paste into, because a page served over plain HTTP cannot read the clipboard"
+          onPress={onPaste}
+        >
+          <PasteIcon className="size-[18px]" />
+        </TerminalKey>
+        {key(TAB)}
+        {mod('shift', 'Shift')}
+        {key(INTERRUPT)}
+        {key(TILDE, 'types')}
+        {arrow(LEFT)}
+        {arrow(DOWN)}
+        {arrow(RIGHT)}
+      </div>
+      <TerminalKey title={ENTER.title} tone="sends" className="w-14 shrink-0" onPress={() => onKey(ENTER.data)}>
+        <EnterIcon className="size-[22px]" />
+        {ENTER.label}
+      </TerminalKey>
     </div>
   );
 }
@@ -390,13 +423,34 @@ export interface TerminalScreenOptions {
   autoFocus: boolean;
   /** What Shift+Enter is sent as, once the program has asked to hear about modifiers. */
   shiftEnter: string;
+  /**
+   * The on-screen keyboard's Enter breaks the line, and only the bar's sends. For
+   * a program one writes to, and not for a shell, where a line is a command.
+   */
+  keyboardEnterBreaks?: boolean;
   /** Something to say, or null once it no longer holds. */
   onError: (message: string | null) => void;
   /** The server said this terminal changed: its status has to be read again. */
   onStale: () => void;
 }
 
-export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter, onError, onStale }: TerminalScreenOptions) {
+/**
+ * Stop filling the page when it goes to something in the conversation, which a
+ * terminal that fills it covers: a link in a panel, the find bar. `to` changes
+ * every time that happens.
+ */
+export function useGiveWay(to: string | undefined, giveWay: () => void) {
+  const last = useRef(to);
+  const latest = useRef(giveWay);
+  latest.current = giveWay;
+  useEffect(() => {
+    if (last.current === to) return;
+    last.current = to;
+    latest.current();
+  }, [to]);
+}
+
+export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter, keyboardEnterBreaks = false, onError, onStale }: TerminalScreenOptions) {
   // Through a ref: a parent that passes a new closure per render must not cost a
   // new socket per render.
   const callbacks = useRef({ onError, onStale });
@@ -451,6 +505,16 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
    * done ([server/src/core/terminalScreen.ts]).
    */
   const enhancedKeysRef = useRef(false);
+  /**
+   * Only where the bar is, which has the Enter that sends. A phone on its side is
+   * a desktop here and has no bar, so there the keyboard's Enter is the only one.
+   *
+   * A Bluetooth keyboard's breaks the line too: Chrome gives both keys the same
+   * event, `code` included.
+   */
+  const enterBreaks = keyboardEnterBreaks && mobile && window.matchMedia('(pointer: coarse)').matches;
+  const enterBreaksRef = useRef(enterBreaks);
+  enterBreaksRef.current = enterBreaks;
   /**
    * The socket comes back on its own, and these two are how.
    *
@@ -519,14 +583,9 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
      * same request, and on a keyboard that honours it the suggestion strip goes
      * away — measured on the check device, where it did.
      *
-     * **It does not fix the one keyboard that ignores it.** Samsung Keyboard
-     * with predictive text on composes regardless, and the whole story — what
-     * that breaks, what was tried, and what would actually fix it — is in
-     * [AI_MOBILE.md](../../../../docs/AI_MOBILE.md) under *Samsung Keyboard*.
-     * What is NOT set here is `inputMode`: the two non-linguistic variations
-     * were tried and neither stopped it, and both cost the comma key — which a
-     * prompt written to Claude needs and which is nowhere else on a phone,
-     * where `/` is already a key on the accessory bar.
+     * Samsung Keyboard predicts regardless, and [softKeyboard] is what copes with it.
+     * What is NOT set here is `inputMode`: it did not stop it either, and it cost the
+     * comma key, which a prompt written to Claude needs ([AI_MOBILE.md]).
      */
     const ime = term.textarea;
     if (ime) {
@@ -859,8 +918,9 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
        */
       if ((e.key === 'v' || e.key === 'V') && e.ctrlKey && !e.altKey && !e.metaKey) return false;
 
-      const isShiftEnter = e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
-      if (!isShiftEnter || !enhancedKeysRef.current) return true;
+      const plainEnter = e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.metaKey;
+      const breaksLine = plainEnter && (enterBreaksRef.current || (e.shiftKey && enhancedKeysRef.current));
+      if (!breaksLine) return true;
       if (e.type === 'keydown') {
         e.preventDefault();
         // This path never reaches `onData`, so it owes the bar the disarming
@@ -875,7 +935,9 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
           setMods(NO_MODS);
         }
         if (socket.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ t: 'i', d: shiftEnter }));
+          // A program that has not asked about modifiers would take the sequence as
+          // text. A line feed is Ctrl+J, which breaks the line too.
+          socket.send(JSON.stringify({ t: 'i', d: enhancedKeysRef.current ? shiftEnter : '\n' }));
           softKeyboardRef.current?.lineChanged();
         }
       }

@@ -1,6 +1,6 @@
 import type { ChatCreateRequest, ChatPermissionMode } from '@claude-history/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api } from '../api/client.ts';
 import { useHideLocalOnly, useLocalOnly } from '../api/useLocal.ts';
@@ -10,8 +10,9 @@ import { SessionTerminal } from '../components/viewer/SessionTerminal.tsx';
 import { PendingTurn } from '../components/viewer/PendingTurn.tsx';
 import { ViewMenu } from '../components/viewer/ViewMenu.tsx';
 import { WorkingIndicator } from '../components/viewer/WorkingIndicator.tsx';
+import { handover } from '../lib/handover.ts';
 import { listUrl } from '../lib/listState.ts';
-import { replaceUnderSheets } from '../lib/mobile.ts';
+import { replaceUnderSheets, useTerminalNeedsRoom } from '../lib/mobile.ts';
 import { sortProjectsByName } from '../lib/projects.ts';
 import { useViewPrefs, WIDTH_FULL, ZOOM_DEFAULT } from '../lib/viewPrefs.ts';
 
@@ -220,6 +221,9 @@ export function NewSessionPage() {
   const [creating, setCreating] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [terminalFull, setTerminalFull] = useState(false);
+  const onTerminalLayout = useCallback((layout: { full: boolean }) => setTerminalFull(layout.full), []);
+  const terminalNeedsRoom = useTerminalNeedsRoom();
   /** Prompts the server has taken, before Claude Code has written them down. */
   const [pending, setPending] = useState<{ text: string; at: number }[]>([]);
   const folderBox = useRef<HTMLInputElement>(null);
@@ -325,12 +329,13 @@ export function NewSessionPage() {
     // `replace`, so Back goes where the user came from rather than to a picker
     // for a session that has already started.
     //
-    // `focusTerminal` is the one thing the viewer cannot work out for itself:
-    // the terminal it draws is a fresh mount of the one being typed into here,
-    // and without this the keystroke after the first prompt would go nowhere.
-    replaceUnderSheets(
-      () => void navigate(`/session/${bornId}`, { replace: true, state: { focusTerminal: terminalStarted } }),
-    );
+    // The handover is the one thing the viewer cannot work out for itself: the
+    // terminal it draws is a fresh mount of the one being typed into here, and
+    // without this the keystroke after the first prompt would go nowhere.
+    replaceUnderSheets(() => {
+      if (terminalStarted) handover.sessionId = bornId;
+      void navigate(`/session/${bornId}`, { replace: true });
+    });
   }, [bornId, navigate, terminalStarted]);
 
   /**
@@ -469,7 +474,11 @@ export function NewSessionPage() {
       {/* The session header's own shell, carrying only what a session that does
           not exist yet can honestly offer: where it will run, and how it will be
           read. No title (Claude names it), no counts, no fold controls. */}
-      <div className="border-b border-[var(--border)] px-4 py-3 max-md:px-3 max-md:py-2">
+      <div
+        className={`border-b border-[var(--border)] px-4 py-3 max-md:px-3 max-md:py-2 ${
+          draft && terminalFull && terminalNeedsRoom ? 'hidden' : ''
+        }`}
+      >
         <div className="flex items-center gap-2 max-md:flex-wrap max-md:gap-y-1.5">
           <Link to={listUrl()} className="mr-1 text-[var(--text-dim)] hover:text-[var(--text)]" title="Back to list">
             ←
@@ -482,7 +491,7 @@ export function NewSessionPage() {
             />
           )}
           <h1 className="min-w-0 flex-1 truncate text-base font-semibold">New session</h1>
-          <span className="flex shrink-0 items-center gap-1.5">
+          <span className="flex shrink-0 items-center gap-1.5 max-md:shrink max-md:flex-wrap max-md:justify-end">
             {draft && (
               <>
                 {notAsked && (
@@ -495,22 +504,26 @@ export function NewSessionPage() {
                     ← Change folder
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => openTarget('explorer')}
-                  className={btn}
-                  title={`Open ${draft.cwd} in Explorer`}
-                >
-                  📁 Open folder
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openTarget('vscode')}
-                  className={btn}
-                  title={`Open ${draft.cwd} in VS Code`}
-                >
-                  {'{ }'} Open VS Code
-                </button>
+                {!hideLocal && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => openTarget('explorer')}
+                      className={btn}
+                      title={`Open ${draft.cwd} in Explorer`}
+                    >
+                      📁 Open folder
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openTarget('vscode')}
+                      className={btn}
+                      title={`Open ${draft.cwd} in VS Code`}
+                    >
+                      {'{ }'} Open VS Code
+                    </button>
+                  </>
+                )}
               </>
             )}
             <ViewMenu view={view} />
@@ -518,6 +531,10 @@ export function NewSessionPage() {
         </div>
       </div>
 
+      {/* Above the page and not in it, where the terminal covers it. */}
+      {draft && error && (
+        <div className="shrink-0 border-b border-red-500/40 bg-red-500/10 px-4 py-1.5 text-xs text-red-300">{error}</div>
+      )}
       <div className="relative min-h-0 flex-1">
         <div className="h-full overflow-y-auto px-4 pt-4 [scrollbar-gutter:stable_both-edges] max-md:px-2 max-md:[scrollbar-gutter:auto]">
           <div
@@ -677,11 +694,6 @@ export function NewSessionPage() {
                       The conversation appears here as soon as Claude Code has written its first line.
                     </p>
                   )}
-                  {error && (
-                    <div className="mb-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs text-red-300">
-                      {error}
-                    </div>
-                  )}
                   <div className="space-y-1.5">
                     {pending.map((p, i) => (
                       <PendingTurn key={`${p.at}:${i}`} text={p.text}>
@@ -700,7 +712,7 @@ export function NewSessionPage() {
                 so the handover moves nothing. No `columnWidth`: there is no
                 follow pill here for `Send` to step aside from. */}
             {draft && (
-              <div className="sticky bottom-0 mt-auto pt-6">
+              <div className="sticky bottom-0 mt-auto pt-6 has-data-terminal-full:static">
                 {terminalMode ? (
                   <SessionTerminal
                     sessionId={draft.sessionId}
@@ -710,6 +722,7 @@ export function NewSessionPage() {
                     autoStart
                     autoStartElevated={canElevate && elevated}
                     onStarted={() => setTerminalStarted(true)}
+                    onLayout={onTerminalLayout}
                   />
                 ) : (
                   <Composer

@@ -124,6 +124,8 @@ export function useFindBar(
   /** Where the reader is standing, by identity: a live session appending a turn must not slide them onto another match. */
   const [standing, setStanding] = useState<{ key: string; ordinal: number } | null>(null);
   const [nonce, setNonce] = useState(0);
+  /** Moves on every request to look at the conversation: the bar opened, or a step. */
+  const [asked, setAsked] = useState(0);
   const [visible, setVisible] = useState<Map<string, number>>(() => new Map());
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -200,6 +202,7 @@ export function useFindBar(
       const hit = hits[wrapped];
       setStanding({ key: unitKey(units[hit.unit]), ordinal: hit.ordinal });
       setNonce((n) => n + 1);
+      setAsked((n) => n + 1);
     },
     [hits, units],
   );
@@ -266,6 +269,7 @@ export function useFindBar(
   const openBar = useCallback((everywhere = false) => {
     setEverOpened(true);
     setOpen(true);
+    setAsked((n) => n + 1);
     if (everywhere) {
       setAllPinned(true);
       setScope('all');
@@ -373,7 +377,7 @@ export function useFindBar(
     inputRef,
   };
 
-  return { bar, find, onFindMarks, openBar, close, isOpen: open };
+  return { bar, find, onFindMarks, openBar, close, isOpen: open, asked };
 }
 
 const control =

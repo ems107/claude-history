@@ -352,8 +352,8 @@ inspector's are all consequences of one choice.
   right answer rather than a shame: a session squeezed that far is being squeezed
   on purpose, and a control temporarily out of reach costs one drag to get back.
   It eats nothing that matters — `position: fixed` is not clipped by an
-  ancestor's overflow, so the hover cards, the image overlay and the terminal's
-  full screen still escape, and the two header menus open downward inside the
+  ancestor's overflow, so the hover cards and the image overlay still
+  escape, and the two header menus open downward inside the
   box (checked: 240×240, entirely within it).
 - **`data-side-column="file|agent"` and `data-session-header`** join the
   measurement hooks above.
@@ -1380,7 +1380,7 @@ Every request a session written since CLI 2.1.303 sent to the API, rebuilt from 
 
 Two things the terminal added, both of them properties of this slot that nobody had had to name before:
 
-- **A portal cannot be used from here.** xterm is attached to a host div by `term.open()`, so rendering the panel somewhere else unmounts that div and takes the terminal's whole DOM with it — a full screen with nothing in it, measured. Full screen is therefore a class on the element that is already there.
+- **A portal cannot be used from here.** xterm is attached to a host div by `term.open()`, so rendering the panel somewhere else unmounts that div and takes the terminal's whole DOM with it — a maximised terminal with nothing in it, measured. Maximising is therefore a class on the element that is already there.
 - **`position: sticky` creates a stacking context.** A `fixed inset-0 z-50` child of this wrapper is numbered only against its siblings, so the follow pill — a later sibling of the scroller, with no z-index at all — paints over it. Lifting the wrapper is the only fix available, and it is why `SessionTerminal` reports its layout to the page.
 - **Who gives up the pill's corner depends on what is in it.** The composer keeps `Send` out of it with a `max()` over the column width and gives up nothing else, because a composer has corner to spare. A terminal has none: every cell is content, and reserving 120 px there just makes the panel narrower than the conversation above it for no reason a reader can see. So the PILL moves instead of the panel shrinking — but only when it has to. At the ordinary column width the gutter beside the panel is 252 px of nothing and the pill stays exactly where it has always been, bottom right; it climbs above the panel (`liftPx`, the panel's measured height) only once `rightGap` falls under `PILL_CORNER_PX`, which in practice means `Full`. Measured from the panel's own right edge to the scroller's, never inferred from the width setting.
 - **The terminal's drag handle spans the scroller, not the column.** A resize bar the width of the panel reads as part of the panel; one that runs edge to edge reads as the seam it is. The width is measured (`clientWidth` of the element tagged `data-conversation-scroller`) rather than written as `100vw`, because the scroller reserves a scrollbar gutter on both edges and pads itself — a viewport-wide child would hang outside its padding box and earn the page a horizontal scrollbar.

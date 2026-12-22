@@ -41,6 +41,171 @@ export const MOBILE_QUERY = '(width < 48rem)';
 const SHORT_QUERY = '(height < 500px)';
 
 /**
+ * Is a terminal being typed into?
+ *
+ * Asked of the terminal and not of the fields around it, which go away while they
+ * are focused, and no event tells that.
+ */
+function useTerminalFocused(which = '[data-terminal]'): boolean {
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    // Never with the button down: what answers this moves everything under it, and the
+    // press would end on another line of the terminal, or on another button.
+    let pressed = false;
+    const update = () => {
+      if (!pressed) setFocused(!!document.activeElement?.closest(which));
+    };
+    const onPress = () => {
+      pressed = true;
+    };
+    // A task later, which is after the click.
+    const onRelease = () => {
+      pressed = false;
+      setTimeout(update, 0);
+    };
+    // As in [useIsTyping]: read once the next element has the focus.
+    const onOut = () => requestAnimationFrame(update);
+    window.addEventListener('mousedown', onPress, true);
+    window.addEventListener('mouseup', onRelease, true);
+    document.addEventListener('focusin', update);
+    document.addEventListener('focusout', onOut);
+    update();
+    return () => {
+      window.removeEventListener('mousedown', onPress, true);
+      window.removeEventListener('mouseup', onRelease, true);
+      document.removeEventListener('focusin', update);
+      document.removeEventListener('focusout', onOut);
+    };
+  }, [which]);
+  return focused;
+}
+
+/**
+ * Should a page's header make room for the terminal under it?
+ *
+ * Where the window is short and wider than tall: a phone on its side, or a small
+ * one with its keyboard up. A big one with its keyboard up is short too, but
+ * still upright, and has the rows. And only while the terminal has the focus: the
+ * keyboard comes up for a field in the header as well, the session's name for one.
+ */
+export function useTerminalNeedsRoom(): boolean {
+  const short = useIsShort();
+  const landscape = useMedia('(orientation: landscape)');
+  const focused = useTerminalFocused();
+  return short && landscape && focused;
+}
+
+/** Is the focus somewhere the on-screen keyboard comes up for? */
+function inEditable(): boolean {
+  const el = document.activeElement;
+  return el instanceof HTMLElement && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+}
+
+/** More than the browser's own bar, which comes and goes, and less than any keyboard. */
+const KEYBOARD_PX = 120;
+/**
+ * The window as it was last seen, and what is known of the keyboard from it.
+ *
+ * `open` is how tall the window is at each width with no keyboard. That changes,
+ * Android can split the screen, so it is learnt again whenever the keyboard cannot
+ * be up, with nothing to type into, and whenever it has just gone, which is the
+ * window growing by a keyboard. A phone turned with its keyboard up leaves it
+ * unknown, and `up` null with it.
+ *
+ * `putAway` is stricter than not being up: it was SEEN going, and nothing has been
+ * typed on it since. A keyboard that covers the window without shrinking it never
+ * is, and neither is a Bluetooth one. One made to float looks as if it had gone,
+ * until it types.
+ */
+const seen = {
+  width: 0,
+  height: 0,
+  open: new Map<number, number>(),
+  up: false as boolean | null,
+  putAway: false,
+};
+function readKeyboard(): typeof seen {
+  const { innerWidth: width, innerHeight: height } = window;
+  if (width === seen.width && height === seen.height) return seen;
+  const gone = width === seen.width && height - seen.height > KEYBOARD_PX;
+  const turned = width !== seen.width && seen.up === false;
+  if (gone || turned || !inEditable() || height > (seen.open.get(width) ?? Infinity)) seen.open.set(width, height);
+  const open = seen.open.get(width);
+  seen.width = width;
+  seen.height = height;
+  seen.up = open === undefined ? null : open - height > KEYBOARD_PX;
+  if (gone) seen.putAway = true;
+  else if (seen.up) seen.putAway = false;
+  return seen;
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      // 229 is what an on-screen keyboard's keys come as, and a real one's never.
+      if (e.keyCode === 229) seen.putAway = false;
+    },
+    true,
+  );
+}
+
+/** Longer than Android takes to answer a tap that has ended. */
+const TAP_ANSWERED_MS = 400;
+/** The field that asks for no keyboard, for as long as any of these fingers is down and a while after. */
+const quiet = { field: null as HTMLElement | null, fingers: new Set<number>(), timer: 0 };
+function onFingerUp(e: PointerEvent): void {
+  quiet.fingers.delete(e.pointerId);
+  if (quiet.fingers.size > 0) return;
+  window.removeEventListener('pointerup', onFingerUp, true);
+  window.removeEventListener('pointercancel', onFingerUp, true);
+  quiet.timer = window.setTimeout(() => {
+    if (quiet.field) quiet.field.inputMode = '';
+    quiet.field = null;
+  }, TAP_ANSWERED_MS);
+}
+/**
+ * On the way down of a button beside a terminal: leave the keyboard as it is, and
+ * the focus in the terminal.
+ *
+ * Put away, the keyboard leaves the focus where it was, and Android brings it back
+ * for a tap anywhere on the page while it is there. So for as long as the tap lasts
+ * the field asks for none. One tap can start before the last one is answered.
+ */
+export function keepKeyboard(e: { pointerId: number; preventDefault: () => void }): void {
+  e.preventDefault();
+  if (!readKeyboard().putAway || !inEditable()) return;
+  window.clearTimeout(quiet.timer);
+  quiet.field = document.activeElement as HTMLElement;
+  quiet.field.inputMode = 'none';
+  quiet.fingers.add(e.pointerId);
+  window.addEventListener('pointerup', onFingerUp, true);
+  window.addEventListener('pointercancel', onFingerUp, true);
+}
+
+/**
+ * Is a phone's keyboard up for the terminal, on a window it leaves short?
+ *
+ * Read off the window having got shorter, because the focus does not tell:
+ * Android's Back puts the keyboard away and leaves the focus where it was.
+ * `which` is a selector, for whoever cares about one terminal of the two there can
+ * be on a tablet.
+ */
+export function useTerminalKeyboard(which?: string): boolean {
+  const short = useIsShort();
+  const touch = useMedia('(pointer: coarse)');
+  const focused = useTerminalFocused(which);
+  const [up, setUp] = useState(() => readKeyboard().up === true);
+  useEffect(() => {
+    const update = () => setUp(readKeyboard().up === true);
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+  return touch && short && focused && up;
+}
+
+/**
  * One subscriber per query, for the life of the module.
  *
  * `useSyncExternalStore` compares the function it was given by IDENTITY and
@@ -292,12 +457,7 @@ export function useHideOnScroll(active: boolean): {
 export function useIsTyping(): boolean {
   const [typing, setTyping] = useState(false);
   useEffect(() => {
-    const editable = () => {
-      const el = document.activeElement;
-      if (!(el instanceof HTMLElement)) return false;
-      return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable;
-    };
-    const update = () => setTyping(editable());
+    const update = () => setTyping(inEditable());
     // `focusout` fires before the new element has focus, so the answer is read
     // on the next frame — otherwise every move from one field to the next would
     // flash the bar back for a frame.
@@ -339,7 +499,8 @@ export function useIsTyping(): boolean {
  * where the alternative was undoing the tap the user had just made.
  *
  * A no-op above the phone breakpoint, where sheets are panels and Escape is
- * already the way out.
+ * already the way out. Unless `wideToo`: a phone on its side is above it, and
+ * what covers the page there still has Back to answer to.
  */
 /**
  * The layers currently holding a marker, innermost last.
@@ -438,26 +599,27 @@ if (typeof document !== 'undefined') {
  */
 let selfPops = 0;
 
+/**
+ * Take off the marker we are standing on if no layer owns it any more.
+ *
+ * One is left buried when a layer opens in the same gesture another closes in,
+ * which is what tapping a panel inside the session sheet does. It would be a
+ * press of Back that appears to do nothing; the entry underneath carries the
+ * same URL by construction, so nothing on screen changes. There can be several,
+ * one under another, and each pop asks again ([popTopSheet]).
+ */
+function spendOrphans() {
+  if (selfPops > 0) return;
+  const { chSheet } = (window.history.state ?? {}) as { chSheet?: string };
+  if (!chSheet || sheetStack.some((layer) => layer.key === chSheet)) return;
+  selfPops++;
+  window.history.back();
+}
+
 function popTopSheet() {
-  if (selfPops > 0) {
-    selfPops--;
-    return;
-  }
-  sheetStack.pop()?.dismiss();
-  // Layers are still open below, and the entry we have landed on is the marker
-  // of the innermost of them. Nothing to tidy.
-  if (sheetStack.length > 0) return;
-  // Nothing left to close, and we are standing on a marker no layer owns — one
-  // left buried when a layer opened in the same gesture another closed in,
-  // which is what tapping a panel inside the session sheet does. It would be a
-  // press that appears to do nothing, so it is spent now instead; the entry
-  // underneath carries the same URL by construction, so nothing on screen
-  // changes either way.
-  const now = window.history.state as { chSheet?: string } | null;
-  if (now?.chSheet) {
-    selfPops++;
-    window.history.back();
-  }
+  if (selfPops > 0) selfPops--;
+  else sheetStack.pop()?.dismiss();
+  spendOrphans();
 }
 
 /**
@@ -476,12 +638,17 @@ export function replaceUnderSheets(replace: () => void): void {
   }
   for (const layer of layers) layer.rearm();
   selfPops++;
-  window.addEventListener('popstate', replace, { once: true });
+  window.addEventListener('popstate', function landed() {
+    // Still on a marker: an orphan, being spent.
+    if ((window.history.state as { chSheet?: string } | null)?.chSheet) return;
+    window.removeEventListener('popstate', landed);
+    replace();
+  });
   window.history.go(-layers.length);
 }
 
-export function useBackDismiss(active: boolean, onDismiss: () => void): void {
-  const mobile = useIsMobile();
+export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo = false): void {
+  const hasBack = useIsMobile() || wideToo;
   const latest = useRef(onDismiss);
   latest.current = onDismiss;
   // **A LAYOUT effect, and that is not a detail.** Chrome on Android skips
@@ -494,17 +661,26 @@ export function useBackDismiss(active: boolean, onDismiss: () => void): void {
   // and the layout effects inside the same task as the tap; the push lands with
   // the gesture still counted and the entry stops being skippable.
   useLayoutEffect(() => {
-    if (!mobile || !active) return;
+    if (!hasBack || !active) return;
     const key = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
     const entry = {
       key,
       dismiss: () => latest.current(),
+      // On top of whatever the new page opened with: this one is drawn over it.
+      // Both ride the same gesture, so this one takes its turn a task later.
       rearm: () => {
         pushed = false;
+        onGesture = () => {
+          stopWaiting();
+          setTimeout(() => {
+            if (!closed) push();
+          }, 0);
+        };
         waitForGesture();
       },
     };
     let pushed = false;
+    let closed = false;
 
     const push = () => {
       if (pushed) return;
@@ -521,7 +697,7 @@ export function useBackDismiss(active: boolean, onDismiss: () => void): void {
     // there is pushed outside any gesture's dispatch, and Chrome skips it — so
     // it waits for a gesture it can ride instead, which in practice is the
     // first tap into the terminal. That is what somebody does with a terminal.
-    const onGesture = () => push();
+    let onGesture = () => push();
     const stopWaiting = () => {
       document.removeEventListener('click', onGesture, true);
       document.removeEventListener('keyup', onGesture, true);
@@ -534,6 +710,7 @@ export function useBackDismiss(active: boolean, onDismiss: () => void): void {
     else waitForGesture();
 
     return () => {
+      closed = true;
       stopWaiting();
       if (!pushed) return;
       const at = sheetStack.indexOf(entry);
@@ -548,15 +725,10 @@ export function useBackDismiss(active: boolean, onDismiss: () => void): void {
        * closes the sheet and opens the panel — and the new layer pushes its
        * marker AFTER this cleanup runs, on top of ours. Taking ours off then
        * would take theirs instead, and the panel would open and vanish. Read a
-       * task later, the state says whether that happened: if it is no longer
-       * our key, our marker is buried and is left alone.
+       * task later, the state says whether that happened: a marker with an owner
+       * is left alone, ours buried under it included.
        */
-      setTimeout(() => {
-        const now = window.history.state as { chSheet?: string } | null;
-        if (now?.chSheet !== key) return;
-        selfPops++;
-        window.history.back();
-      }, 0);
+      setTimeout(spendOrphans, 0);
     };
-  }, [mobile, active]);
+  }, [hasBack, active]);
 }

@@ -1,10 +1,14 @@
 import type { ShellInfo } from '@claude-history/shared';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ShellsState } from '../../api/useShells.ts';
-import { useBackDismiss, useIsMobile } from '../../lib/mobile.ts';
-import { TERMINAL_FONT_MAX, TERMINAL_FONT_MIN } from '../../lib/terminalPrefs.ts';
+import { useIsMobile, useTerminalKeyboard } from '../../lib/mobile.ts';
+import { pressFeedback } from '../../lib/haptics.ts';
+import { stepTerminalFontSize } from '../../lib/terminalPrefs.ts';
 import { actionClass } from '../controlClass.ts';
-import { PasteBox, SHIFT_ENTER_WIN32, TerminalKeys, useTerminalScreen } from './terminalScreen.tsx';
+import { MaximiseIcon, RestoreIcon, ShieldIcon } from '../icons.tsx';
+import { BarLabel, barButton, Folder } from './TerminalBar.tsx';
+import { TextSize } from './terminalParts.tsx';
+import { PasteBox, SHIFT_ENTER_WIN32, TerminalKeys, useGiveWay, useTerminalScreen } from './terminalScreen.tsx';
 
 /**
  * The PowerShells of this session: the ones a message's `Run` opened and the
@@ -14,10 +18,23 @@ import { PasteBox, SHIFT_ENTER_WIN32, TerminalKeys, useTerminalScreen } from './
  * shells are the server's, and end when they are closed, when somebody types
  * `exit`, or with the server.
  */
-export function ShellsPanel({ state }: { state: ShellsState }) {
+/** The keyboard is up for a shell of this panel, and not for Claude's terminal beside it. */
+const useShellKeyboard = () => useTerminalKeyboard('[data-inspector] [data-terminal]');
+
+export function ShellsPanel({
+  state,
+  yieldTo,
+}: {
+  state: ShellsState;
+  /** Changes when the page goes to something in the conversation. See [useGiveWay]. */
+  yieldTo: string;
+}) {
   const { shells, blockedReason, selected, select, open, opening, close, error, refresh, focusRequest, focusTaken } = state;
+  // On a short window the keyboard leaves room for the shell or for what is
+  // around it, and it is the shell that is being typed into.
+  const typing = useShellKeyboard();
   return (
-    <div className="flex h-full flex-col gap-2 p-2">
+    <div className={`flex h-full flex-col gap-2 ${typing ? '[&>*:not([data-terminal])]:hidden' : 'p-2'}`}>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         <button
           type="button"
@@ -30,12 +47,13 @@ export function ShellsPanel({ state }: { state: ShellsState }) {
         </button>
         <button
           type="button"
-          className={`${actionClass} text-amber-300`}
+          className={`${actionClass} inline-flex items-center gap-1.5 text-amber-300`}
           disabled={opening || blockedReason !== null}
           onClick={() => open({ elevated: true })}
           title="Open a PowerShell in this session's folder with administrator rights"
         >
-          🛡 New as administrator
+          <ShieldIcon className="size-3.5" />
+          New as administrator
         </button>
         {opening && <span className="text-xs text-[var(--text-dim)]">opening…</span>}
       </div>
@@ -56,7 +74,7 @@ export function ShellsPanel({ state }: { state: ShellsState }) {
         </div>
       )}
       {selected ? (
-        <ShellView key={selected.id} shell={selected} focusRequest={focusRequest?.id === selected.id ? focusRequest : null} onFocusTaken={focusTaken} onStale={refresh} />
+        <ShellView key={selected.id} shell={selected} focusRequest={focusRequest?.id === selected.id ? focusRequest : null} onFocusTaken={focusTaken} onStale={refresh} yieldTo={yieldTo} />
       ) : (
         !opening && (
           <p className="text-xs text-[var(--text-dim)]">
@@ -131,20 +149,24 @@ function ShellView({
   focusRequest,
   onFocusTaken,
   onStale,
+  yieldTo,
 }: {
   shell: ShellInfo;
   focusRequest: ShellsState['focusRequest'];
   onFocusTaken: () => void;
   onStale: () => void;
+  yieldTo: string;
 }) {
   const mobile = useIsMobile();
-  const [full, setFull] = useState(false);
+  const typing = useShellKeyboard();
+  const [asked, setFull] = useState(false);
+  /** Filling the page. The panel is all of it on a phone already. */
+  const full = asked && !mobile;
+  useGiveWay(yieldTo, () => setFull(false));
   const [pasting, setPasting] = useState(false);
   // Its own, and not the panel's: the socket clears it whenever it opens, which
   // would wipe out why the last `Run` was refused.
   const [lineError, setLineError] = useState<string | null>(null);
-  const leaveFull = useCallback(() => setFull(false), []);
-  useBackDismiss(full, leaveFull);
   const { hostRef, termRef, mods, armMod, fontSize, zoomBy, send } = useTerminalScreen({
     active: true,
     path: `/api/shells/${shell.id}/ws`,
@@ -164,9 +186,6 @@ function ShellView({
     if (!mobile) termRef.current?.focus();
     onFocusTaken();
   }, [focusRequest, onFocusTaken, mobile, termRef]);
-  const barButton =
-    'shrink-0 cursor-pointer rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40 max-md:min-h-10 max-md:min-w-10';
-
   return (
     // One element whatever `full` says: xterm is attached to the host inside it,
     // and moving it in the tree would take the terminal's DOM with it.
@@ -174,52 +193,47 @@ function ShellView({
       data-terminal
       className={
         full
-          ? 'fixed inset-0 z-50 flex flex-col bg-[var(--bg)] p-2'
+          ? 'absolute inset-0 z-20 flex flex-col bg-[var(--bg)]'
           : 'flex min-h-40 flex-1 flex-col overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg)]'
       }
     >
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-[var(--border)] px-2 py-1 text-[11px] text-[var(--text-dim)]">
+      <div
+        className={`@container flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--bg-raised)] pr-1 pl-2 text-xs text-[var(--text-dim)] max-md:h-12 ${
+          typing ? 'hidden' : ''
+        }`}
+      >
         {shell.elevated && (
-          <span className="shrink-0 rounded bg-amber-500/15 px-1 text-amber-300">🛡 Administrator</span>
+          <span role="img" aria-label="Administrator" title="Administrator" className="shrink-0 text-amber-300">
+            <ShieldIcon className="size-3.5" />
+          </span>
         )}
         {!shell.running && <span className="shrink-0">exited (code {shell.exit?.code ?? 'killed'})</span>}
-        <span className="truncate-start min-w-0 flex-1 truncate" title={shell.cwd}>
-          {shell.cwd}
-        </span>
-        <button
-          type="button"
-          className={barButton}
-          disabled={fontSize <= TERMINAL_FONT_MIN}
-          onClick={() => zoomBy(-1)}
-          title={`Smaller text, in every terminal (now ${String(fontSize)} px)`}
-        >
-          A−
-        </button>
-        <button
-          type="button"
-          className={barButton}
-          disabled={fontSize >= TERMINAL_FONT_MAX}
-          onClick={() => zoomBy(1)}
-          title={`Bigger text, in every terminal (now ${String(fontSize)} px)`}
-        >
-          A+
-        </button>
-        {/* The panel already fills a phone. */}
-        {(!mobile || full) && (
+        <Folder cwd={shell.cwd} />
+        <TextSize
+          fontSize={fontSize}
+          // On a phone the focus is the keyboard, which would take this very row away.
+          onStep={mobile ? stepTerminalFontSize : zoomBy}
+          onPress={pressFeedback}
+          className="flex text-[13px] max-md:text-sm"
+          buttonClass="h-7 w-7 rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--text)] max-md:size-10"
+        />
+        {!mobile && (
           <button
             type="button"
             className={barButton}
+            title={full ? 'Back to its panel' : 'Fill the page, up to the rail'}
             onClick={() => {
               setFull((v) => !v);
               termRef.current?.focus();
             }}
           >
-            {full ? '⤡ exit full screen' : '⤢ full screen'}
+            {full ? <RestoreIcon className="size-3.5" /> : <MaximiseIcon className="size-3.5" />}
+            <BarLabel>{full ? 'Restore' : 'Maximise'}</BarLabel>
           </button>
         )}
       </div>
       {lineError && <p className="shrink-0 px-2 py-1 text-xs text-red-300">{lineError}</p>}
-      {shell.command !== null && (
+      {shell.command !== null && !typing && (
         <pre className="max-h-24 shrink-0 overflow-auto border-b border-[var(--border)] bg-black/40 px-2 py-1 font-mono text-[11px] whitespace-pre-wrap text-[var(--text-dim)]">
           {shell.command}
         </pre>

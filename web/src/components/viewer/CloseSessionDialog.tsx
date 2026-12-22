@@ -4,6 +4,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { formatContextTokens } from '../../lib/context.ts';
+import { useBackDismiss, useMedia } from '../../lib/mobile.ts';
 
 /**
  * What this session has cached, and for how much longer.
@@ -111,6 +112,7 @@ export function CloseSessionDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  useBackDismiss(true, onCancel, useMedia('(pointer: coarse)'));
   // Escape cancels, and stops there: the page's own handler ends in
   // `navigate(-1)`, so letting it through would leave the session as well.
   useEffect(() => {
