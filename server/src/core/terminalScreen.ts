@@ -380,8 +380,8 @@ const consoles = new Set<IPty>();
  *
  * What a process that has just closed its terminals does before exiting.
  * Measured: exiting right after closing them, or closing them from an `exit`
- * handler, leaves node hung for good with nothing listening, because node-pty
- * finishes the closing on an event loop that no longer runs.
+ * handler, leaves node hung for good and still holding its port, because
+ * node-pty finishes the closing on an event loop that no longer runs.
  */
 export async function consolesEnded(ms: number): Promise<void> {
   const deadline = Date.now() + ms;
