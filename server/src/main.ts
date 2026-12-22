@@ -121,8 +121,8 @@ async function main(): Promise<void> {
   // asked for: one opened during the download would otherwise just die.
   updates.onHandover(async () => {
     saveSessionsToReopen(config.reopenFile, terminals.toReopen());
-    terminals.closeAll();
-    shells.closeAll();
+    terminals.leave();
+    shells.leave();
     await consolesEnded(CONSOLES_END_MS);
   });
 
@@ -146,13 +146,6 @@ async function main(): Promise<void> {
     }, 3_000).unref();
   }
 
-  // Before listening, so a page that comes back finds its terminal and not a
-  // start button. Not awaited: an elevated one takes seconds, and the update
-  // helper is waiting for this port to answer.
-  void reopenSessions(config.reopenFile, terminals, index).then((report) => {
-    if (report) updates.reportNotReopened(report);
-  });
-
   try {
     await app.listen({ host: bind.host, port: config.port });
     // `http://0.0.0.0:7433` is not an address anyone can open, so the URL is
@@ -167,6 +160,13 @@ async function main(): Promise<void> {
     log.error('could not listen — exiting', err);
     process.exit(1);
   }
+
+  // Only once it listens: a version that cannot leaves the list for the one the
+  // update helper rolls back to. The ordinary ones start before any request is
+  // answered, so a page that comes back finds its terminal and not a start
+  // button; an elevated one takes seconds.
+  const report = await reopenSessions(config.reopenFile, terminals, index);
+  if (report) updates.reportNotReopened(report);
 }
 
 void main();

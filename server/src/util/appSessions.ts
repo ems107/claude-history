@@ -30,7 +30,9 @@ export function busyWith(ctx: AppContext): string | null {
  */
 export function activeAppSessions(ctx: AppContext): ActiveAppSession[] {
   return activeWriterSessions().map((s) => {
-    const summary = ctx.index.get(s.sessionId);
+    // Named by the conversation it is on now, which is the one an update brings back.
+    const conversation = ctx.terminals.conversationOf(s.sessionId);
+    const summary = ctx.index.get(conversation);
     return {
       sessionId: s.sessionId,
       kind: s.kind,
@@ -40,7 +42,7 @@ export function activeAppSessions(ctx: AppContext): ActiveAppSession[] {
       cwd: summary?.projectPath ?? ctx.chat.cwdOf(s.sessionId),
       busy: s.busy,
       startedAt: s.startedAt,
-      reopenable: s.kind === 'terminal' && ctx.terminals.hasConversation(s.sessionId),
+      reopenable: s.kind === 'terminal' && ctx.terminals.hasConversation(conversation),
     };
   });
 }

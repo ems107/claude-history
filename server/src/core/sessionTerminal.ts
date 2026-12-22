@@ -80,7 +80,9 @@ export class SessionTerminalService implements TranscriptWriter {
    * that second this session must already count as held — or the composer, or
    * a second press of the button, would walk straight through the gap.
    */
-  private readonly starting = new Set<string>();
+  private readonly starting = new Map<string, { cols: number; rows: number }>();
+  /** This process is about to exit: nothing may start any more ([leave]). */
+  private leaving = false;
 
   /** The native module, or why it could not be loaded — which `blockedReason` says. */
   private pty: typeof import('@lydell/node-pty') | null = null;
@@ -135,6 +137,11 @@ export class SessionTerminalService implements TranscriptWriter {
    * `sendBlockedReason`.
    */
   blockedReason(sessionId: string): string | null {
+    return this.startReason(sessionId) ?? this.limitReason(sessionId);
+  }
+
+  private startReason(sessionId: string): string | null {
+    if (this.leaving) return 'The app is restarting. Try again in a moment.';
     const s = this.settings();
     if (!s.chatEnabled) return 'Sending from the app is turned off in Settings.';
     if (s.chatMode !== 'terminal') return 'The app is set to use the composer instead of a terminal.';
@@ -160,12 +167,16 @@ export class SessionTerminalService implements TranscriptWriter {
     if (this.index.liveSessions.some((l) => l.sessionId === sessionId && !pidOwnedByApp(l.pid) && pidAlive(l.pid))) {
       return 'This session is already open in a terminal. Close it if you want to continue here.';
     }
-    // One cap for both doors: a composer process elsewhere in the app fills one
-    // of these slots too, because what it costs is the same machine.
-    if (atActiveSessionLimit(sessionId, s.maxActiveSessions)) {
-      return activeSessionLimitMessage(s.maxActiveSessions);
-    }
     return null;
+  }
+
+  /**
+   * One cap for both doors: a composer process elsewhere in the app fills one
+   * of these slots too, because what it costs is the same machine.
+   */
+  private limitReason(sessionId: string): string | null {
+    const max = this.settings().maxActiveSessions;
+    return atActiveSessionLimit(sessionId, max) ? activeSessionLimitMessage(max) : null;
   }
 
   /**
@@ -196,9 +207,15 @@ export class SessionTerminalService implements TranscriptWriter {
    * Spawns `claude` inside a pseudo-terminal — ours, or the elevated host's when
    * `elevated` is asked for. Throws the blocked reason, so the route can answer
    * 409 with the same sentence the button would have shown.
+   *
+   * `restoring` is one that was running before a restart: the cap does not
+   * apply to it, because lowering the cap closes nothing.
    */
-  async open(sessionId: string, cols: number, rows: number, elevated = false): Promise<void> {
-    const blocked = elevated ? this.elevatedBlockedReason(sessionId) : this.blockedReason(sessionId);
+  async open(sessionId: string, cols: number, rows: number, elevated = false, restoring = false): Promise<void> {
+    const blocked =
+      this.startReason(sessionId) ??
+      (restoring ? null : this.limitReason(sessionId)) ??
+      (elevated ? this.elevatedHost.blockedReason() : null);
     if (blocked) throw new Error(blocked);
     if (this.running(sessionId)) return; // already up; the socket just attaches
     if (this.starting.has(sessionId)) throw new Error('This terminal is already starting.');
@@ -221,7 +238,7 @@ export class SessionTerminalService implements TranscriptWriter {
       // The same options, run by the host: the environment is OURS, sent over
       // the wire, because a process the task starts gets the environment of a
       // fresh logon rather than this server's.
-      this.starting.add(sessionId);
+      this.starting.set(sessionId, { cols, rows });
       try {
         ({ child, host } = await this.elevatedHost.spawn(sessionId, cli, args, { ...options, kill: 'tree' }));
       } finally {
@@ -295,17 +312,19 @@ export class SessionTerminalService implements TranscriptWriter {
   }
 
   /** Kills the CLI if it is alive and forgets the terminal, screen and all. */
-  close(sessionId: string): void {
+  close(sessionId: string, why = 'closed by the user'): void {
     const p = this.procs.get(sessionId);
     if (!p) return;
     this.procs.delete(sessionId);
-    this.killPty(p, 'closed by the user');
+    this.killPty(p, why);
     this.events.emit('terminal-changed', sessionId);
     setTimeout(() => void this.index.refreshLive(), 300);
   }
 
-  closeAll(): void {
-    for (const sessionId of [...this.procs.keys()]) this.close(sessionId);
+  /** Closes everything and starts nothing more: what this process does before exiting. */
+  leave(): void {
+    this.leaving = true;
+    for (const sessionId of [...this.procs.keys()]) this.close(sessionId, 'the app is restarting');
   }
 
   /**
@@ -332,17 +351,32 @@ export class SessionTerminalService implements TranscriptWriter {
     const out: WriterSession[] = [];
     for (const [sessionId, p] of this.procs) {
       if (!p.screen.running) continue;
-      const live = this.index.liveSessions.find((l) => l.sessionId === sessionId && pidAlive(l.pid));
-      out.push({ sessionId, busy: live?.status === 'busy', startedAt: localIso(p.startedAt) });
+      out.push({ sessionId, busy: this.liveEntryOf(p)?.status === 'busy', startedAt: localIso(p.startedAt) });
     }
     return out;
   }
 
-  /** Every live terminal that `open` could bring back in another process of this app. */
+  /** Every terminal, live or on its way up, that `open` could bring back in another process of this app. */
   toReopen(): SessionToReopen[] {
-    return [...this.procs.values()]
-      .filter((p) => p.screen.running && this.hasConversation(p.sessionId))
-      .map((p) => ({ sessionId: p.sessionId, elevated: p.elevated, ...p.screen.size }));
+    const live = [...this.procs.values()]
+      .filter((p) => p.screen.running)
+      .map((p) => ({ sessionId: this.conversationOf(p.sessionId), elevated: p.elevated, ...p.screen.size }));
+    const starting = [...this.starting].map(([sessionId, size]) => ({ sessionId, elevated: true, ...size }));
+    return [...live, ...starting].filter((s) => this.hasConversation(s.sessionId));
+  }
+
+  /**
+   * The conversation this session's terminal is on now. `/clear` and `/resume`
+   * move the CLI to another one without ending the process, and the terminal
+   * goes on being the first one's: only the pid file says where it went.
+   */
+  conversationOf(sessionId: string): string {
+    const p = this.procs.get(sessionId);
+    return (p && this.liveEntryOf(p)?.sessionId) ?? sessionId;
+  }
+
+  private liveEntryOf(p: TerminalProcess) {
+    return p.screen.pid === null ? undefined : this.index.liveSessions.find((l) => l.pid === p.screen.pid);
   }
 
   /**

@@ -1988,6 +1988,10 @@ export interface ShellOpenRequest {
  * costs.
  */
 export interface ActiveAppSession {
+  /**
+   * The session whose page draws it. The rest of the fields name the
+   * conversation it is on, which a `/clear` inside a terminal changes.
+   */
   sessionId: string;
   /** Which of the two doors holds it. */
   kind: ChatUiMode;

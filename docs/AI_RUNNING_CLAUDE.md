@@ -186,11 +186,13 @@ Six actions destroy a live `claude` this app started, and the page they are pres
 *Update and reopen the sessions*, in that same dialog, sends `reopenSessions` with the apply and skips the refusal. Only an update has it, and only its embedded terminals come back (`core/reopenSessions.ts`): a PowerShell is a process with no transcript, so there is nothing to start it again from.
 
 - **Everything stays open until the handover.** A download that fails, or a checksum that does not match, has closed nothing.
-- **What comes back is whatever is alive at the handover**, not the list the dialog showed. A session opened during the download would otherwise just die, and that holds for an update that found nothing open too.
+- **What comes back is whatever is alive at the handover**, not the list the dialog showed. A session opened during the download would otherwise just die, and that holds for an update that found nothing open too. From that moment nothing more can be started.
+- **It is the conversation the terminal is ON**, not the one it was started with: `/clear` and `/resume` move the CLI to another session under the same pid, and `~/.claude/sessions` is where that is read (`conversationOf`). It comes back under that session's own page.
+- **The cap does not apply to them**: they were running, and lowering it closes nothing.
 - **A session with no first message yet does not come back**: with no transcript there is nothing to `--resume`. The dialog says so on its row (`reopenable`).
-- **The server starts them, before it listens**, so a page that reloads finds its terminal rather than a start button. The elevated ones take seconds and are not waited for: the update helper is waiting for the port.
-- **The list is deleted before anything is started**, so a start that brought the server down is not repeated by the version the helper rolls back to. A list older than ten minutes is ignored: the helper has given up by then, and whoever starts the server later did not ask for those sessions.
-- **One that would not start is said on every page** (`NotReopenedNotice`), because the dialog that promised it is gone.
+- **The server starts them as soon as it listens, and not before**: a version that cannot listen leaves the list for the one the helper rolls back to.
+- **The list is deleted before anything is started**, so a start that brought the server down is not repeated. A list older than ten minutes is ignored: the helper has given up by then, and whoever starts the server later did not ask for those sessions.
+- **One that would not start, or that ended within ten seconds, is said on every page** (`NotReopenedNotice`), because the dialog that promised it is gone.
 - **The old server closes its terminals and waits for them to end before exiting** (`consolesEnded`). Exiting with one still closing leaves the process hung with the port taken, and the helper then loses 30 s before it kills it: 36 s of downtime measured without the wait, 4 s with it.
 
 ## A session that never became a conversation

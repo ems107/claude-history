@@ -65,6 +65,8 @@ export class ShellService {
   private readonly shells = new Map<string, Shell>();
   private pty: typeof import('@lydell/node-pty') | null = null;
   private ptyError: string | null = null;
+  /** This process is about to exit: nothing may start any more ([leave]). */
+  private leaving = false;
 
   constructor(
     private readonly index: SessionIndex,
@@ -175,9 +177,16 @@ export class ShellService {
     for (const id of [...this.shells.keys()]) this.close(id);
   }
 
+  /** Closes everything and starts nothing more: what this process does before exiting. */
+  leave(): void {
+    this.leaving = true;
+    this.closeAll();
+  }
+
   // ---- internals ----
 
   private backendReason(): string | null {
+    if (this.leaving) return 'The app is restarting. Try again in a moment.';
     return this.pty ? null : `The terminal backend could not be loaded: ${this.ptyError ?? 'unknown error'}`;
   }
 

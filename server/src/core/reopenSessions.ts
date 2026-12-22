@@ -14,6 +14,13 @@ const log = createLogger('terminal');
  */
 const MAX_AGE_MS = 10 * 60_000;
 
+/**
+ * How long one has to stay up to count as reopened. Starting it only proves
+ * that there is a console: a CLI that cannot run, or refuses the session, ends
+ * a moment later.
+ */
+const SETTLE_MS = 10_000;
+
 /** A terminal as it was, and all it takes to start it again. */
 export interface SessionToReopen {
   sessionId: string;
@@ -54,7 +61,11 @@ export async function reopenSessions(
   const outcomes = await Promise.all(
     sessions.map(async ({ sessionId, cols, rows, elevated }) => {
       try {
-        await terminals.open(sessionId, cols, rows, elevated);
+        await terminals.open(sessionId, cols, rows, elevated, true);
+        await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+        const { open, running, exit } = terminals.status(sessionId);
+        // Not open is somebody having closed it, which is not a failure.
+        if (open && !running) throw new Error(`Claude Code ended as soon as it started (code ${exit?.code ?? 'unknown'}).`);
         return null;
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
