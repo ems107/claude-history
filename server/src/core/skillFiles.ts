@@ -50,12 +50,10 @@ const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
  * Not a YAML parser — it feeds a comparison, and a spelling it cannot read costs
  * a row its `matched`, never its origin.
  */
-function frontmatterDescription(text: string): string {
-  const front = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1];
-  if (front === undefined) return '';
+function statedDescription(front: string): string | null {
   const lines = front.split(/\r?\n/);
   const at = lines.findIndex((l) => /^description:/.test(l));
-  if (at < 0) return '';
+  if (at < 0) return null;
   const first = lines[at].slice('description:'.length).trim();
   const rest: string[] = [];
   // Everything indented under the key is its value, blank lines included.
@@ -74,6 +72,18 @@ function frontmatterDescription(text: string): string {
   }
   if (value.length > 1 && value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1).replace(/''/g, "'");
   return value;
+}
+
+/**
+ * What the list says of a file: the description it states, or else its first
+ * line, heading or not, cut the way the CLI cuts it.
+ */
+function describedAs(text: string): string {
+  const [, front = '', body = ''] = /^\uFEFF?(?:---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$))?([\s\S]*)$/.exec(text) ?? [];
+  const stated = statedDescription(front);
+  if (stated) return stated;
+  const line = (body.split(/\r?\n/).find((l) => l.trim() !== '') ?? '').trim().replace(/^#+\s+/, '');
+  return line.length > 100 ? `${line.slice(0, 97)}...` : line;
 }
 
 /**
@@ -108,7 +118,7 @@ export async function skillFiles(cwd: string, dataRoot: string): Promise<Map<str
     } catch {
       return; // a folder with no SKILL.md in it is not a skill
     }
-    const entry: SkillFile = { folder: path.dirname(file), origin, source, description: frontmatterDescription(text) };
+    const entry: SkillFile = { folder: path.dirname(file), origin, source, description: describedAs(text) };
     found.set(name, [...(found.get(name) ?? []), entry]);
   };
   const addSkills = async (dir: string, prefix: string, origin: SkillOrigin, source: string | null): Promise<void> => {
@@ -169,7 +179,9 @@ async function installedPlugins(dataRoot: string): Promise<Array<{ plugin: strin
     for (const install of Array.isArray(installs) ? installs : []) {
       const installPath = isRec(install) ? str(install.installPath) : null;
       // `name@marketplace`, and the skill is offered under the name alone.
-      if (installPath) out.push({ plugin: key.split('@')[0], installPath });
+      const plugin = key.split('@')[0];
+      // One entry per project it is installed for, and all of them can share the folder.
+      if (installPath && !out.some((p) => p.plugin === plugin && p.installPath === installPath)) out.push({ plugin, installPath });
     }
   }
   return out;
@@ -234,14 +246,16 @@ export function originOf(
   if (said) return said;
   const named = files.get(name) ?? [];
   const matched = named.filter((f) => description !== null && sameDescription(description, f.description));
-  const best = matched.length > 0 ? matched : named;
-  if (best.length > 0) {
-    const { origin, source } = best[0];
+  const fitting = matched.length > 0 ? matched : named;
+  if (fitting.length > 0) {
+    const { origin, source } = fitting[0];
     return {
       origin,
       source,
       evidence: matched.length > 0 ? 'matched' : 'named',
-      folders: best.filter((f) => f.origin === origin && f.source === source).map((f) => f.folder),
+      // Of two project folders the nearest wins, and they were looked in from
+      // there up. Nothing says so of any other pair.
+      folders: fitting.filter((f, i) => i === 0 || f.origin !== 'project').map((f) => f.folder),
     };
   }
   const prefix = prefixOf(name);

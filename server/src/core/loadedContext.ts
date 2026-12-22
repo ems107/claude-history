@@ -56,6 +56,9 @@ interface SkillEntry {
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
+/** What follows a name on the list: a second name, and then its description or nothing. */
+const AFTER_NAME = /(?: \([^)\n]+\))?(?::|\n|$)/y;
+
 /**
  * The list's entries, by name. `names` is in the list's own order, and walking
  * it is what tells an entry from a line of a description that happens to start
@@ -67,9 +70,8 @@ function skillEntries(content: string, names: string[]): Map<string, SkillEntry>
   for (const name of names) {
     const head = `- ${name}`;
     for (let at = content.indexOf(head, from); at >= 0; at = content.indexOf(head, at + 1)) {
-      const next = content[at + head.length];
-      const whole = next === undefined || next === ':' || next === '\n' || next === ' ';
-      if (!whole || (at > 0 && content[at - 1] !== '\n')) continue;
+      AFTER_NAME.lastIndex = at + head.length;
+      if (!AFTER_NAME.test(content) || (at > 0 && content[at - 1] !== '\n')) continue;
       starts.push({ name, at, body: at + head.length });
       from = at + head.length;
       break;
@@ -267,7 +269,9 @@ async function readTranscript(filePath: string) {
       }
       case 'dynamic_skill': {
         const dir = str(a.skillDir);
-        if (dir) for (const name of strings(a.skillNames)) ran.set(name, { folder: path.join(dir, name), kind: null });
+        // `apps/web:deploy` is the `deploy` of that folder.
+        const folderOf = (name: string): string => name.slice(name.lastIndexOf(':') + 1);
+        if (dir) for (const name of strings(a.skillNames)) ran.set(name, { folder: path.join(dir, folderOf(name)), kind: null });
         break;
       }
       case 'agent_listing_delta': {

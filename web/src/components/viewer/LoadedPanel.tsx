@@ -430,11 +430,11 @@ export function LoadedPanel({ sessionId, projectPath }: { sessionId: string; pro
             : ''
         }
       >
-        {instructions.length === 0 && (
+        {(!instructionsRecorded || instructions.length === 0) && (
           <p className="text-[11px] text-[var(--text-dim)]">
             {instructionsRecorded
               ? 'No CLAUDE.md or memory was loaded.'
-              : 'Unknown: Claude Code did not write down which files it loaded before 2.1.263.'}
+              : 'Which files were loaded at the start is unknown: Claude Code did not write it down before 2.1.263.'}
           </p>
         )}
         <div className="space-y-1">{atStart.map(fileRow)}</div>
