@@ -1151,6 +1151,17 @@ groups is what check 43's `pre-loss` guard fires on.
 - **From the phone**, signed in to the dev instance: the shield starts one with no prompt anywhere, and Settings draws the panel's state with no button.
 - `/new` with the box ticked comes up elevated; unticked, ordinary; reload `/new` and the box is unticked again.
 
+**78. PowerShells** ([Running Claude](AI_RUNNING_CLAUDE.md#powershells-the-shells-of-a-session)). On an instance with its own `--port` and data folder, against any session with a `powershell` block. **Replace the block's text in the DOM before pressing `Run`**: the button runs what is on screen, and a real block does real things.
+
+- **The folder.** Pick a message whose line carries another `cwd` than the session's, run `Get-Location`, and it prints the message's. `+ New PowerShell` prints the session's.
+- **The block arrives whole**: quotes, backslashes, several lines, `ñ €`, and one near `MAX_SHELL_COMMAND_CHARS`. A longer one is refused in the panel.
+- **The prompt is clean** on opening, and again after a reload: `[?1;2c` typed at it is the pseudo-console's question reaching the browser. The prompt comes in well under three seconds.
+- **Shift+Enter** adds a line (`>>`) and prints nothing.
+- **Closing** ends a `ping -t` running in it and leaves a `start notepad` alone. A typed `exit` removes the tab; a block ending in `exit 3` keeps it, with its output and its code.
+- **The guard.** With one open, *Stop server* refuses with a dialog that lists it, and clearing the cache does not mind it.
+- **As administrator**: with the switch off, the reason is in the panel. With it on, `[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')` prints `True`, and stopping the server leaves neither the host nor the shell.
+- **At 360px** the three buttons of the bar fit in its row, 40px tall, and opening a shell does not raise the keyboard.
+
 ## The phone
 
 Everything here is about a real device at 360×720 CSS pixels. An emulated narrow window catches the layout faults and none of the others — no soft keyboard, no system Back button, no `@media (hover: hover)` behaving as a phone's does. [AI_MOBILE.md](AI_MOBILE.md) holds the rules these check.

@@ -439,7 +439,7 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
    * bounded, so the browser can only read it off the stream on a terminal young
    * enough still to have it — which is a fix that works until the first reload.
    * The reasoning, and the two protocols involved, live where the reading is
-   * done ([server/src/core/sessionTerminal.ts]).
+   * done ([server/src/core/terminalScreen.ts]).
    */
   const enhancedKeysRef = useRef(false);
   /**
