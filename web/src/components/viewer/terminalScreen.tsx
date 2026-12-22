@@ -6,6 +6,7 @@ import '@xterm/xterm/css/xterm.css';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { TerminalServerMessage } from '@claude-history/shared';
 import { ACCENT_EVENT } from '../../lib/appIdentity.ts';
+import { giveKeyboardRoom } from '../../lib/keyboardRoom.ts';
 import { getTerminalFontSize, stepTerminalFontSize, useTerminalFontSize } from '../../lib/terminalPrefs.ts';
 
 /**
@@ -523,6 +524,9 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
     if (ime) {
       ime.spellcheck = false;
       ime.setAttribute('autocomplete', 'off');
+      // By pointer and not by `mobile`, which is a width: a tablet, or a phone on
+      // its side, is above that line and types on the same keyboard.
+      if (window.matchMedia('(pointer: coarse)').matches) giveKeyboardRoom(ime);
     }
     // AFTER `open`, which is a requirement of the addon and not a preference.
     //
