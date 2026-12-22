@@ -726,6 +726,28 @@ Then in the viewer, on that same session: the row leads with `HH:mm:ss` (the cal
 - **At 360 px** (`mobile: true`): both sections drawn, and neither `documentElement` nor `body` wider than the viewport.
 - **A row that moves takes its height with it.** The failure needs the list to STAY MOUNTED while a row changes position — navigating away and back measures everything afresh and proves nothing, and so does reversing the sort, which swaps most drawn rows for new ones. Serve one closed session as live `idle` (so it sits in `Open sessions`), then stop faking it and set off an in-place refetch by clicking that row's ☆ (the pin invalidates `['sessions']`; click it again afterwards and assert the pin is off). With every drawn `[data-index]` sorted, each must start exactly where the one above it ends: the bug read `gap 34` under `Today` and `overlap 34` on the row after it (64 − 30). Narrowing to one project or to `badges=live` in place (`history.replaceState` + a `popstate`) is the same test at 360 px, where it failed by 116, 39 and 63 px.
 
+**79. The Loaded panel** ([Transcripts](AI_TRANSCRIPTS.md#what-a-session-was-given), [The viewer](AI_VIEWER.md#the-loaded-panel-is-what-claude-was-told-not-what-is-installed)). Fixtures, surveyed 22/12/2026, picked by property:
+
+| Property | Fixture |
+| --- | --- |
+| Eight nested files, and texts that changed while the session went on | `2979e99c` |
+| Plugin skills that were used, so their folder is recorded | `d7402e7e` |
+| A skill used without being on the list | `21112a13` |
+| Skills withdrawn / an agent withdrawn / a server's instructions withdrawn | `14974e38` / `797db462` / `ce638f5a` |
+| An instruction file that is gone from disk | `0e6e4313` |
+| A CLI that did not write them down / a session that loaded none | `9ef9f798` / `66fa6ae6` |
+| An output style | `739150df` |
+| The heaviest transcript (184 MB) | `b2bb3918` |
+
+- **The whole corpus first, without a browser**: run `loadedContext` over every transcript. No error, every offered skill with an origin, and every nested file with a `trigger`. The 184 MB one took 1.0 s.
+- **`GET /api/sessions/:id/loaded`** answers 400 to a malformed id, 404 to an unknown one and 403 under `Sec-Fetch-Site: cross-site`.
+- **`2979e99c` proves the patch rule**: `Git\CLAUDE.local.md` and the project's `CLAUDE.md` must both still be there, though later lines name only one of them. A single file at the top means `changed: true` was read as the whole list.
+- **"Unknown" is not "none"**: `9ef9f798` says Claude Code did not write it down before 2.1.263, `66fa6ae6` that nothing was loaded.
+- **Origins**: on `d7402e7e` the four `pccom-jira` skills read *Recorded in the transcript* with their folder, and Claude Code's own are one closed group whose rows say it is an inference.
+- **The diff, without a browser**: `lineDiff` over a few hundred random pairs, applying its hunks to the first text and expecting the second, every line number and count included.
+- **In Chrome over CDP**: `↓ 1/2 uses` lands on the call and turns into `↓ 2/2 uses`, which lands on another. `↓ here` of a nested file lands on the call that touched its folder. At `inspectorWidth = 320` with the text, the diff and every group open, nothing scrolls sideways except inside the diff. The conversation's height does not change (check 27), Escape closes the panel and stays on the page, and at 390 px the ⋮ sheet offers it.
+- **A harness trap**: open each tab in a browser context and a window of its own. A background tab draws no frames, and every open tab holds one of the six connections Chrome allows a server, so the seventh waits for ever. Both read as a panel that never loads.
+
 ## Running Claude
 
 **The composer is retired** ([Running Claude](AI_RUNNING_CLAUDE.md#the-composer-is-retired)): check 19 is not run, and the composer halves of checks 37, 39, 53 and 55 are skipped. Their text stays, for whoever brings the composer back.

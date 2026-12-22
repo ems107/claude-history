@@ -151,7 +151,7 @@ arriving, now true of a panel opening too.
   stops existing cannot stay open (`useInspector` re-checks on every render), or
   a session whose last agent row went away with a re-parse would leave the
   inspector holding a title with nothing under it.
-- **Thirteen panels, and `Plan` sits third** — after `Tokens` and `PowerShell`, before the
+- **Fourteen panels, and `Plan` sits third** — after `Tokens` and `PowerShell`, before the
   three file ones, because a plan is what the session DECIDED and those are what
   it then touched. Its count is the remarks left on its plans rather than the
   plans themselves: the plans are why the button is there, the remarks are what
@@ -1330,6 +1330,19 @@ The three above it read the CONVERSATION. This one reads the disk: what the sess
 - **An event names its server by key and looks the name up**, because a server gets renamed mid-session: the needs-auth list spells it one way and its own tools another, so a name copied into the event would be the OLD one and the history would disagree with the rows above it.
 - **The parser pays for it, not the cache.** It rides the `SessionDetail` the viewer already fetches, so there is no new endpoint, no index field and **no `CACHE_VERSION` bump** — and `replayFilter` is applied before the attachment branch, so a replayed line is dropped without this having to know replays exist.
 
+## The Loaded panel is what Claude was told, not what is installed
+
+`/memory` and `/skills` in a terminal describe the machine now. This panel (`LoadedPanel`) says what THIS session was given besides the conversation: its CLAUDE.md files, the skills and where each came from, the agents, and the MCP servers' instructions. How each is read, and how far it can be trusted, is [AI_TRANSCRIPTS.md](AI_TRANSCRIPTS.md#what-a-session-was-given)'s. In the rail it goes between `MCP` and `Requests`, the other two panels about what Claude was given.
+
+- **An endpoint of its own, asked when the panel opens** (`GET /api/sessions/:id/loaded`). The texts alone run to 60 KB a line, and a session loads several. The parse only says whether there is anything (`SessionDetail.hasLoadedContext`), which is what the rail item exists on, and the rail shows no count: four files and thirty-five skills do not add up to a number.
+- **A skill's origin says what it rests on.** Unfolding one gives the sentence: recorded in the transcript, found on disk with the same description, found by name alone, or no file at all. The last is how Claude Code's own are recognised, so it is said as the inference it is. Where two folders fit equally well, both are listed.
+- **"Offered", never "installed" or "available".** The list leaves out the skills only the user can start. One of those appears here only when it was used, marked `not on the list`.
+- **`changed since` is quiet, `no longer on disk` is amber.** A CLAUDE.md is edited all the time, and most sessions a month old have one that changed: an amber there would be on nearly every row.
+- **The diff is computed here** (`lib/lineDiff.ts`), because nobody recorded one: from the text Claude was given to the file as it is now, read under the file viewer's own query key so the two cannot disagree. `FileDiffBody` draws it.
+- **The weights are estimates** (≈), at the `CHARS_PER_TOKEN` the cost panel uses. The bar compares the files with each other and never with a context window. What was withdrawn stays listed and weighs nothing.
+- **A jump exists only where the conversation draws the place.** Each press of `↓ 1/3 uses` goes to the next use, like the mentions panel's button.
+- **A subagent's own list is not here.** Its transcript carries one, and nothing reads it yet.
+
 ## The request a reply answered
 
 Every request a session written since CLI 2.1.303 sent to the API, rebuilt from the transcript ([AI_TRANSCRIPTS.md](AI_TRANSCRIPTS.md) has how). It is what Claude actually had in front of it, which the conversation is not: the injected context is part of it, and the conversation draws none of that.
@@ -1977,4 +1990,4 @@ An agent's transcript is a conversation and gets watched like one, so the drawer
 
 ## Verify
 
-[AI_TESTING.md](AI_TESTING.md) — checks 2, 9 (marking search hits), 16 (rewinds in the viewer), 18 (working indicator, waiting mode included), 21 (file viewer), 22 (subagent panel), 24 (question cards and drawings), 25 (the star and the Starred page), 26 (the find bar), 27 (the foot of the conversation), 28 (delivered files and the panel's pictures), 43 (the fold strip's duration), 48 (the scratchpad panel).
+[AI_TESTING.md](AI_TESTING.md) — checks 2, 9 (marking search hits), 16 (rewinds in the viewer), 18 (working indicator, waiting mode included), 21 (file viewer), 22 (subagent panel), 24 (question cards and drawings), 25 (the star and the Starred page), 26 (the find bar), 27 (the foot of the conversation), 28 (delivered files and the panel's pictures), 43 (the fold strip's duration), 48 (the scratchpad panel), 79 (the Loaded panel).

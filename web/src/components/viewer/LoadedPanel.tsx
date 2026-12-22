@@ -190,17 +190,18 @@ function InstructionRow({
   const disk = DISK[file.disk];
   return (
     <div className="rounded border border-[var(--border)] px-2 py-1.5">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="min-w-0 font-mono text-[12px] break-all text-[var(--text)]">{name}</span>
-        <Chip tone="quiet" title={type.title}>
-          {type.label}
-        </Chip>
-        {disk && (
-          <Chip tone={disk.tone} title={disk.title}>
-            {disk.label}
+      <div className="flex items-start gap-x-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="min-w-0 font-mono text-[12px] break-all text-[var(--text)]">{name}</span>
+          <Chip tone="quiet" title={type.title}>
+            {type.label}
           </Chip>
-        )}
-        <span className="flex-1" />
+          {disk && (
+            <Chip tone={disk.tone} title={disk.title}>
+              {disk.label}
+            </Chip>
+          )}
+        </div>
         {file.disk !== 'gone' && <FileRefChip path={file.path} title="Open the file as it is now" />}
       </div>
       {/* The folder in full: two of these rows can have the same name, and which

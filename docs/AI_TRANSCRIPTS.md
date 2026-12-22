@@ -323,7 +323,7 @@ Four rules, each measured, all four implemented in `createMcpTracker` (`parser.t
 
 **There is no reliable way to group these by CLI run, so nothing tries.** `session_id` is absent from most of them (they are written before any request goes out — `enricher.ts` already comments on the same thing), and "re-announces the built-in tools" is a false discriminator: deltas of 2 tools do it every time plan mode is toggled. The timeline of stamped events says the same thing without inventing a structure the file does not have.
 
-Every one of the 820 carries a `uuid`, so `replayFilter` drops a replayed copy for free. Two sibling types are unread: `deferred_tools_record` (91 lines) holds `name` + `description` + `input_schema` for the tools a `ToolSearch` actually fetched, and `mcp_instructions_delta` (5) the instruction block a server contributes (`claude-in-chrome`).
+Every one of the 820 carries a `uuid`, so `replayFilter` drops a replayed copy for free. One sibling type is unread: `deferred_tools_record` (91 lines) holds `name` + `description` + `input_schema` for the tools a `ToolSearch` actually fetched. The other, `mcp_instructions_delta`, is part of [what a session was given](#what-a-session-was-given).
 
 ### The CLI's own MCP logs — the only place that says WHY
 
@@ -346,6 +346,30 @@ And `sqlserver-dat`'s `CONNECT_TIMEOUT` turns out to be *"Sources changed, rebui
 Also here and nowhere else: `Successfully connected (transport: stdio) in Nms` — the real handshake, 10,267 ms for `sqlserver-dat` in `b7505527` — the server's declared capabilities, and every tool call with its own duration.
 
 **It is read lazily, by its own endpoint** (`/api/sessions/:id/mcp-logs`), because answering means reading a project’s whole log folder and filtering it by session — 239 files and 670 KB at the busiest project here — and no conversation should pay for that. Its stderr carries connection details (`MCP SQL Server initialized for localhost\SQLENTDEV:1433, Database: dat1, User: pccom`): local-only, so not a leak, but it is drawn and never indexed.
+
+### What a session was given
+
+**The transcript announces everything Claude is given besides the conversation**, each kind in an `attachment` type of its own, written before the first request and again when it changes or the session is resumed. `core/loadedContext.ts` reads them. Measured on 22/12/2026 over 1,156 main transcripts:
+
+| `attachment.type` | What it holds | Where it is |
+| --- | --- | --- |
+| `instructions` | `files[]`: `path`, `type` (`User`, `Project`, `Local`, `AutoMem`) and the whole `content`, in the order Claude gets them | 609 sessions, all of them CLI ≥ 2.1.263 |
+| `nested_memory` | one such file, from a subfolder, loaded when something in that folder was touched | 73 sessions |
+| `skill_listing` | `names[]` and the list as text (`content`) | 1,071 |
+| `agent_listing_delta` | `addedTypes` with `addedLines`, `removedTypes`, and `builtInTypes` in recent versions | 1,071 |
+| `mcp_instructions_delta` | `addedNames` with `addedBlocks`, `removedNames` | 250 |
+| `output_style` | the style's name, once per turn | 34 |
+
+- **An `instructions` line with `changed: true` is a patch; without it, the whole list.** On a resume or a compaction the CLI writes only the files whose text differs from what the session had: 92 of 93 such lines hold nothing unchanged. Read as the whole list, they lose every file that did not change. A line without the field never dropped a file here (77 of 77). So a file deleted between two runs looks the same as one that did not change.
+- **"None" and "not written" are told apart by `environment`.** It arrived in 2.1.263 with `instructions` and is written even where no file was loaded (94 sessions). A session with neither predates both.
+- **The text is the file's, trimmed, with its line endings kept.** The 32 files nobody had written to since a session loaded them were all equal once both sides were trimmed and their line endings folded (`comparableInstructions`), so a difference is an edit.
+- **What brought a nested file in is the last tool result before it**: 44 of the 46 looked at follow one directly.
+- **`isInitial: true` is a whole list, for skills and agents alike**, so a name missing from a later one is no longer offered. Otherwise the line adds, and may name again something already there with new wording.
+- **A skill's description runs until the next NAME, not until the next dash**: `claude-api`'s holds lines of its own that start with one. An entry can carry a second name, `- ship-local (ship): …`, which is what the user types, and can be the bare name with no description.
+- **The list says what a skill is called and never where it lives.** Only one that was USED leaves that: an `isMeta` line after the call opens with `Base directory for this skill: <folder>`, and newer versions add `invokedSkill: {name, path}`, where `path` starts with `plugin:`, `bundled:` or `projectSettings:`. `sourceToolUseID` names the call; without one, it was the command typed just before. The folder wins over the word, because the CLI calls a skill claude.ai synced down a plugin's.
+- **For the rest, `core/skillFiles.ts` looks on today's disk** and says how sure it is. Skills live in `.claude/skills` of the session's folder and of every folder above it, in `~/.claude/skills`, in `skills/synced/<account>` (offered as `anthropic-skills:<name>`), in `plugins/synced/<account>/<plugin>~g<N>` and in each `installPath` of `plugins/installed_plugins.json`. Claude Code's own have no file at all, so "no file and no prefix" is what identifies them.
+- **A skill with `disable-model-invocation: true` is not on the list**, so the list is what Claude was offered and not what was installed.
+- **Hooks, permissions and settings are announced nowhere.** Only a hook that ran leaves a trace.
 
 ### The stop marker (`[Request interrupted by user]`)
 

@@ -68,12 +68,13 @@ The server has no build step in dev: TypeScript runs via `tsx`, and `@claude-his
 ## Workspace map
 
 ```
-shared/src/     types.ts · api.ts · prices.ts · recache.ts · fold.ts · match.ts · searchText.ts
+shared/src/     types.ts · api.ts · prices.ts · recache.ts · fold.ts · match.ts · searchText.ts ·
+                instructionText.ts
                 (anything both sides must agree on lives here, and only here)
 server/src/
   config.ts     data root / cache dir / logs dir / port resolution, dev-instance split
   core/         scanner → summarizer → cache → enricher → watcher, parser, index,
-                search · deepSearch · searchText, usage · autoReload,
+                loadedContext · skillFiles, search · deepSearch · searchText, usage · autoReload,
                 sessionChat · sessionTerminal · shells · terminalScreen · writerGuard,
                 gitService · gitRepos · gitParse · gitUndo,
                 updates · updateLogImport, logger · logReader, retention, bind
@@ -123,4 +124,4 @@ scripts/        package.mjs · release.mjs · git-fixture.mjs (the bench the GIT
 
 ## Verifying a change
 
-There is no automated test suite: this is a personal tool and it is checked against real data. [docs/AI_TESTING.md](docs/AI_TESTING.md) holds the 78 checks, grouped by area and referenced by number from the other documents, plus the fixture survey — **the session ids used as fixtures expire**, so start there rather than trusting an id you read elsewhere.
+There is no automated test suite: this is a personal tool and it is checked against real data. [docs/AI_TESTING.md](docs/AI_TESTING.md) holds the 79 checks, grouped by area and referenced by number from the other documents, plus the fixture survey — **the session ids used as fixtures expire**, so start there rather than trusting an id you read elsewhere.
