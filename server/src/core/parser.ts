@@ -29,6 +29,7 @@ import { isContextUsageAnsi, parseContextSnapshot } from './contextSnapshot.ts';
 import { isRec, num, replayFilter, safeParse, str, streamLines, type RawLine } from './jsonl.ts';
 import { costDriverTracker, sessionDriverCollector } from '@claude-history/shared';
 import { feedCostDrivers } from './costDriverFeed.ts';
+import { announcesContext } from './loadedContext.ts';
 import { requestReader } from './requests.ts';
 import { subagentDirs, type ScannedSession } from './scanner.ts';
 import { taskReader } from './taskReader.ts';
@@ -634,6 +635,7 @@ export interface ParsedTranscript {
   forkedFrom: string | null;
   fileChanges: FileChange[];
   mcp: McpPicture;
+  hasLoadedContext: boolean;
   requests: RequestTables;
   costDrivers: SessionCostDrivers;
   openTasks: OpenTask[];
@@ -1143,6 +1145,7 @@ export async function parseTranscript(
   const assistantItems = new Map<string, MessageItem>();
   const fileEdits = new Map<string, FileChange>();
   const mcp = createMcpTracker();
+  let hasLoadedContext = false;
   const MUTATING_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit']);
   const isReplay = replayFilter();
   const requests = requestReader();
@@ -1514,6 +1517,12 @@ export async function parseTranscript(
       // as a summary line.
       const attachment = isRec(o.attachment) ? o.attachment : null;
 
+      // Only that there is any: reading it is `loadedContext`'s, when somebody asks.
+      if (announcesContext(attachment)) {
+        hasLoadedContext = true;
+        continue;
+      }
+
       // The MCP servers, which are NOT a message: this line is the only place
       // their state is written down, and it belongs to the panel rather than to
       // the conversation. Taken before anything else because it is the one
@@ -1806,6 +1815,7 @@ export async function parseTranscript(
     forkedFrom,
     fileChanges,
     mcp: mcp.result(),
+    hasLoadedContext,
     requests: requests.tables(),
     costDrivers: driverTotals.result(drivers.alwaysOnTokens()),
     openTasks: tasks.open(),
@@ -1821,7 +1831,7 @@ export async function parseSession(
   // Workflow agents have no call of their own yet — `linkWorkflowCalls` gives
   // them the run's, which must not make that call open one of them.
   const agentIdByToolUse = new Map(subagents.filter((a) => a.toolUseId).map((a) => [a.toolUseId, a.agentId]));
-  const { turns, prLinks, forkedFrom, fileChanges, mcp, requests, costDrivers, openTasks } = await parseTranscript(
+  const { turns, prLinks, forkedFrom, fileChanges, mcp, hasLoadedContext, requests, costDrivers, openTasks } = await parseTranscript(
     scanned.filePath,
     agentIdByToolUse,
     projectsDir,
@@ -1839,6 +1849,7 @@ export async function parseSession(
     prLinks: prLinks.length > 0 ? prLinks : (summary.enrichment?.prLinks ?? []),
     fileChanges,
     mcp,
+    hasLoadedContext,
     requests,
     costDrivers,
     openTasks,
