@@ -190,11 +190,13 @@ export function TerminalFooter({
       </div>
     );
   }
-  // Not through the terminal's own `zoomBy`, which gives it the focus: that is the
-  // keyboard coming up, and this strip going, at the first press.
+  // The focus stays where it is, in the terminal or out of it. Given to it, the
+  // keyboard would come up and this strip go at the first press; taken from it, the
+  // keyboard would close on whoever was typing.
   const zoom = (dir: 1 | -1, label: string, size: string, disabled: boolean) => (
     <button
       type="button"
+      onMouseDown={(e) => e.preventDefault()}
       onClick={() => stepTerminalFontSize(dir)}
       disabled={disabled}
       aria-label={label}

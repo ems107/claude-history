@@ -332,6 +332,10 @@ function TerminalKey({
       // Without the capture the release may never be heard, and it would repeat for ever.
       onLostPointerCapture={end}
       onContextMenu={(e) => e.preventDefault()}
+      // A press with no pointer: a keyboard's Space on it, a screen reader.
+      onClick={(e) => {
+        if (e.detail === 0) onPress();
+      }}
       className={`flex min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg font-medium shadow-[0_1px_0_rgb(0_0_0/0.4)] select-none ${
         active ? 'bg-[var(--accent)]/25 text-xs text-[var(--accent)]' : TONE[tone]
       } ${pressed ? 'translate-y-px shadow-none brightness-125' : ''} ${className}`}

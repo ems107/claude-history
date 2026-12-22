@@ -46,14 +46,14 @@ const SHORT_QUERY = '(height < 500px)';
  * Asked of the terminal and not of the fields around it, which go away while they
  * are focused, and no event tells that.
  */
-function useTerminalFocused(): boolean {
+function useTerminalFocused(which = '[data-terminal]'): boolean {
   const [focused, setFocused] = useState(false);
   useEffect(() => {
     // Never with the button down: what answers this moves everything under it, and the
     // press would end on another line of the terminal, or on another button.
     let pressed = false;
     const update = () => {
-      if (!pressed) setFocused(!!document.activeElement?.closest('[data-terminal]'));
+      if (!pressed) setFocused(!!document.activeElement?.closest(which));
     };
     const onPress = () => {
       pressed = true;
@@ -76,7 +76,7 @@ function useTerminalFocused(): boolean {
       document.removeEventListener('focusin', update);
       document.removeEventListener('focusout', onOut);
     };
-  }, []);
+  }, [which]);
   return focused;
 }
 
@@ -95,15 +95,32 @@ export function useTerminalNeedsRoom(): boolean {
   return short && landscape && focused;
 }
 
-/** The tallest this window has been at each width: how high it is with no keyboard. */
-const tallest = new Map<number, number>();
+/** Is the focus somewhere the on-screen keyboard comes up for? */
+function inEditable(): boolean {
+  const el = document.activeElement;
+  return el instanceof HTMLElement && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+}
+
 /** More than the browser's own bar, which comes and goes, and less than any keyboard. */
 const KEYBOARD_PX = 120;
+/** The window as it was last seen, and how tall it is at each width with no keyboard. */
+const seen = { width: 0, height: 0, open: new Map<number, number>() };
+/**
+ * Is the window shorter than it is without a keyboard?
+ *
+ * What that is changes: Android can split the screen. So it is learnt again
+ * whenever the keyboard cannot be up, with nothing to type into, and whenever it
+ * has just gone, which is the window growing by a keyboard.
+ */
 function keyboardTookRoom(): boolean {
   const { innerWidth: width, innerHeight: height } = window;
-  const before = Math.max(tallest.get(width) ?? 0, height);
-  tallest.set(width, before);
-  return before - height > KEYBOARD_PX;
+  if (width !== seen.width || height !== seen.height) {
+    const gone = width === seen.width && height - seen.height > KEYBOARD_PX;
+    if (gone || !inEditable() || height > (seen.open.get(width) ?? 0)) seen.open.set(width, height);
+    seen.width = width;
+    seen.height = height;
+  }
+  return (seen.open.get(width) ?? height) - height > KEYBOARD_PX;
 }
 
 /**
@@ -111,11 +128,13 @@ function keyboardTookRoom(): boolean {
  *
  * Read off the window having got shorter, because the focus does not tell:
  * Android's Back puts the keyboard away and leaves the focus where it was.
+ * `which` is a selector, for whoever cares about one terminal of the two there can
+ * be on a tablet.
  */
-export function useTerminalKeyboard(): boolean {
+export function useTerminalKeyboard(which?: string): boolean {
   const short = useIsShort();
   const touch = useMedia('(pointer: coarse)');
-  const focused = useTerminalFocused();
+  const focused = useTerminalFocused(which);
   const [up, setUp] = useState(keyboardTookRoom);
   useEffect(() => {
     const update = () => setUp(keyboardTookRoom());
@@ -378,12 +397,7 @@ export function useHideOnScroll(active: boolean): {
 export function useIsTyping(): boolean {
   const [typing, setTyping] = useState(false);
   useEffect(() => {
-    const editable = () => {
-      const el = document.activeElement;
-      if (!(el instanceof HTMLElement)) return false;
-      return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable;
-    };
-    const update = () => setTyping(editable());
+    const update = () => setTyping(inEditable());
     // `focusout` fires before the new element has focus, so the answer is read
     // on the next frame — otherwise every move from one field to the next would
     // flash the bar back for a frame.

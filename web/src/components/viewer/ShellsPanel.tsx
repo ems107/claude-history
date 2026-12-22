@@ -2,7 +2,7 @@ import type { ShellInfo } from '@claude-history/shared';
 import { useEffect, useRef, useState } from 'react';
 import type { ShellsState } from '../../api/useShells.ts';
 import { useIsMobile, useTerminalKeyboard } from '../../lib/mobile.ts';
-import { TERMINAL_FONT_MAX, TERMINAL_FONT_MIN } from '../../lib/terminalPrefs.ts';
+import { stepTerminalFontSize, TERMINAL_FONT_MAX, TERMINAL_FONT_MIN } from '../../lib/terminalPrefs.ts';
 import { actionClass } from '../controlClass.ts';
 import { PasteBox, SHIFT_ENTER_WIN32, TerminalKeys, useGiveWay, useTerminalScreen } from './terminalScreen.tsx';
 
@@ -14,6 +14,9 @@ import { PasteBox, SHIFT_ENTER_WIN32, TerminalKeys, useGiveWay, useTerminalScree
  * shells are the server's, and end when they are closed, when somebody types
  * `exit`, or with the server.
  */
+/** The keyboard is up for a shell of this panel, and not for Claude's terminal beside it. */
+const useShellKeyboard = () => useTerminalKeyboard('[data-inspector] [data-terminal]');
+
 export function ShellsPanel({
   state,
   yieldTo,
@@ -25,7 +28,7 @@ export function ShellsPanel({
   const { shells, blockedReason, selected, select, open, opening, close, error, refresh, focusRequest, focusTaken } = state;
   // On a short window the keyboard leaves room for the shell or for what is
   // around it, and it is the shell that is being typed into.
-  const typing = useTerminalKeyboard();
+  const typing = useShellKeyboard();
   return (
     <div className={`flex h-full flex-col gap-2 ${typing ? '[&>*:not([data-terminal])]:hidden' : 'p-2'}`}>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -150,7 +153,7 @@ function ShellView({
   yieldTo: string;
 }) {
   const mobile = useIsMobile();
-  const typing = useTerminalKeyboard();
+  const typing = useShellKeyboard();
   const [asked, setFull] = useState(false);
   /** Filling the page. The panel is all of it on a phone already. */
   const full = asked && !mobile;
@@ -178,6 +181,9 @@ function ShellView({
     if (!mobile) termRef.current?.focus();
     onFocusTaken();
   }, [focusRequest, onFocusTaken, mobile, termRef]);
+  // On a phone the focus is the keyboard, which would take this very row away.
+  const zoom = mobile ? stepTerminalFontSize : zoomBy;
+  const keepFocus = (e: React.MouseEvent) => e.preventDefault();
   const barButton =
     'shrink-0 cursor-pointer rounded px-1.5 py-0.5 hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40 max-md:min-h-10 max-md:min-w-10';
 
@@ -208,7 +214,8 @@ function ShellView({
           type="button"
           className={barButton}
           disabled={fontSize <= TERMINAL_FONT_MIN}
-          onClick={() => zoomBy(-1)}
+          onMouseDown={keepFocus}
+          onClick={() => zoom(-1)}
           title={`Smaller text, in every terminal (now ${String(fontSize)} px)`}
         >
           A−
@@ -217,7 +224,8 @@ function ShellView({
           type="button"
           className={barButton}
           disabled={fontSize >= TERMINAL_FONT_MAX}
-          onClick={() => zoomBy(1)}
+          onMouseDown={keepFocus}
+          onClick={() => zoom(1)}
           title={`Bigger text, in every terminal (now ${String(fontSize)} px)`}
         >
           A+
