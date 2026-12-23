@@ -29,6 +29,9 @@ const FLASH_MS = 1500;
 const btn =
   'shrink-0 cursor-pointer rounded border border-[var(--border)] px-2 py-0.5 text-xs text-[var(--text-dim)] hover:border-[var(--text-dim)] disabled:cursor-default disabled:opacity-50';
 
+/** The same button in the row under the header, a thumb tall on a phone. */
+const barBtn = `${btn} max-md:inline-flex max-md:min-h-10 max-md:items-center max-md:px-2.5`;
+
 /**
  * The same button, drawn over the code. `btn` is transparent, and transparent
  * over a line of syntax-highlighted text is unreadable — so it brings a fill and
@@ -185,9 +188,10 @@ export function FileViewerPanel({
   // them — so this greys out three buttons and leaves the reading half alone.
   const handOff = useLocalOnly('openFile');
   // Reading the file works from anywhere — the server sends the bytes — so
-  // only the three hand-offs go, and Copy path and Copy contents stay.
+  // only the three hand-offs go, and Copy path, Copy contents and Download stay.
   const hideLocal = useHideLocalOnly();
   const canOpen = !!data?.exists && !data.error && !handOff.disabled;
+  const canDownload = !!data?.exists && !data.isDirectory && !data.error;
   const openWhy =
     handOff.reason ??
     (!data
@@ -297,7 +301,7 @@ export function FileViewerPanel({
           <button
             type="button"
             onClick={() => open('folder')}
-            className={btn}
+            className={barBtn}
             disabled={opening !== null || handOff.disabled}
             title={handOff.reason ?? `Open ${data.path} in Explorer`}
           >
@@ -308,7 +312,7 @@ export function FileViewerPanel({
             <button
               type="button"
               onClick={() => open('file')}
-              className={btn}
+              className={barBtn}
               disabled={!canOpen || opening !== null}
               title={canOpen ? 'Open the file with its default program' : openWhy}
             >
@@ -317,7 +321,7 @@ export function FileViewerPanel({
             <button
               type="button"
               onClick={() => open('folder')}
-              className={btn}
+              className={barBtn}
               disabled={!canOpen || opening !== null}
               title={canOpen ? 'Show the file in Explorer, selected in its folder' : openWhy}
             >
@@ -326,7 +330,7 @@ export function FileViewerPanel({
             <button
               type="button"
               onClick={() => open('vscode')}
-              className={btn}
+              className={barBtn}
               disabled={!canOpen || opening !== null}
               title={canOpen ? `Open in VS Code${fileRef.line ? ` at line ${fileRef.line}` : ''}` : openWhy}
             >
@@ -337,11 +341,25 @@ export function FileViewerPanel({
         <button
           type="button"
           onClick={() => flashCopy('path', data?.path ?? fileRef.path)}
-          className={btn}
+          className={barBtn}
           title={data?.path ?? fileRef.path}
         >
           {copyLabel('path', '📋 Copy path')}
         </button>
+        {/* Last, because it is the one that is not always there. A link and not
+            a fetch, so a file of any size goes to disk without passing through
+            the page; and `download` on it, so a refusal is a failed download
+            rather than the app replaced by a line of JSON. */}
+        {canDownload && (
+          <a
+            href={api.fileDownloadUrl(sessionId, refPath)}
+            download={refBasename(data.path)}
+            className={barBtn}
+            title={`Save a copy of the whole file (${formatBytes(data.sizeBytes)}) on this device`}
+          >
+            ⬇ Download
+          </a>
+        )}
         {openError && <span className="text-xs text-red-400">{openError}</span>}
         {commentError && <span className="text-xs text-red-400">Comment not saved — {commentError}</span>}
         {/* What this panel says about remarks, because the list of them is in
@@ -359,7 +377,7 @@ export function FileViewerPanel({
         <div className="border-b border-[var(--border)] px-4 py-1 text-[11px] text-amber-400">
           truncated — {formatBytes(data.sizeBytes)} total
           {fileRef.line && fileRef.line > lines.length
-            ? ` · line ${fileRef.line.toLocaleString()} is past the truncation — open the file to see it`
+            ? ` · line ${fileRef.line.toLocaleString()} is past the truncation — open or download the file to see it`
             : ''}
         </div>
       )}
@@ -413,8 +431,8 @@ export function FileViewerPanel({
       )}
       {imageFailed && data?.exists && (
         <div className="p-4 text-sm text-[var(--text-dim)]">
-          The image could not be loaded — it may be larger than this app will serve, or it may have gone since
-          the file was read. The buttons above still open it.
+          The image could not be loaded — it may be larger than this app will show, or it may have gone since
+          the file was read. If it is still there, Download above saves it whole.
         </div>
       )}
       {data?.binary && !isPicture && (

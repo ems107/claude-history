@@ -86,6 +86,22 @@ function resolveRef(ctx: AppContext, session: string, ref: string): Resolved {
   return { ok: true, path: path.resolve(summary.projectPath, expanded) };
 }
 
+/**
+ * `Content-Disposition` for a file saved under its own name.
+ *
+ * Only the `filename*` form, which every browser this app supports reads: a
+ * header is Latin-1, so a plain `filename=` could not carry `añadir.sql` or a
+ * quote. The four characters `encodeURIComponent` leaves alone are not allowed
+ * in that form either.
+ */
+function attachmentNamed(name: string): string {
+  const encoded = encodeURIComponent(name).replace(
+    /['()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename*=UTF-8''${encoded}`;
+}
+
 export function registerFileRoutes(app: FastifyInstance, ctx: AppContext): void {
   /**
    * Read one local file for the viewer panel.
@@ -258,6 +274,69 @@ export function registerFileRoutes(app: FastifyInstance, ctx: AppContext): void 
         log.warn(`could not read image ${file}: ${String(err)}`);
         return reply.code(500).send({ error: `Failed to read: ${String(err)}` });
       }
+    },
+  );
+
+  /**
+   * The whole file, to keep: what the panel's Download link points at.
+   *
+   * The only read here with no size cap, because the two above have one: a file
+   * they cut or refuse is exactly the one somebody needs to take away, and from
+   * another machine "Open file" is refused too. So it is streamed — a
+   * scratchpad really does hold files of 100 MB and more.
+   *
+   * **Always an attachment, always `application/octet-stream`.** This serves any
+   * file at all from our own origin, `.html` and `.svg` included, and one drawn
+   * instead of saved would be a script of somebody else's running as this app.
+   *
+   * It answers a signed-in browser anywhere, like every other read here, and
+   * carries its own `isSameOrigin` for the reason they do.
+   */
+  app.get<{ Querystring: { session?: string; path?: string } }>(
+    '/api/files/download',
+    async (request, reply): Promise<void> => {
+      if (!isSameOrigin(request)) {
+        log.warn('refused a cross-origin file download', { path: request.query.path });
+        return reply.code(403).send({ error: 'Cross-origin requests are not allowed.' });
+      }
+      const resolved = resolveRef(ctx, request.query.session ?? '', request.query.path ?? '');
+      if (!resolved.ok) return reply.code(resolved.code).send({ error: resolved.error });
+      const file = resolved.path;
+
+      let stat: Awaited<ReturnType<typeof fsp.stat>>;
+      try {
+        stat = await fsp.stat(file);
+      } catch {
+        log.debug(`nothing to download: ${file}`);
+        return reply.code(404).send({ error: `File no longer exists: ${file}` });
+      }
+      if (!stat.isFile()) return reply.code(404).send({ error: `Not a file: ${file}` });
+
+      // Opened before anything is answered: a file that is there and will not
+      // open must be a 500 with its reason, not a download that dies at zero.
+      let fh: Awaited<ReturnType<typeof fsp.open>>;
+      try {
+        fh = await fsp.open(file, 'r');
+      } catch (err) {
+        log.warn(`could not open ${file} to download it: ${String(err)}`);
+        return reply.code(500).send({ error: `Failed to read: ${String(err)}` });
+      }
+
+      reply
+        .type('application/octet-stream')
+        .header('Content-Disposition', attachmentNamed(path.basename(file)))
+        .header('Content-Length', stat.size)
+        .header('Cache-Control', 'no-store')
+        .header('X-Content-Type-Options', 'nosniff');
+      log.info(`sending ${file} as a download (${String(stat.size)} bytes)`);
+      if (stat.size === 0) {
+        await fh.close();
+        return reply.send('');
+      }
+      // Stops at the size just announced: a live transcript or a log goes on
+      // growing while it is read, and bytes past `Content-Length` are a
+      // protocol error rather than a longer file.
+      return reply.send(fh.createReadStream({ start: 0, end: stat.size - 1 }));
     },
   );
 

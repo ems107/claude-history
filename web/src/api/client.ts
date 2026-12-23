@@ -853,6 +853,9 @@ export const api = {
    */
   fileImageUrl: (sessionId: string, ref: string) =>
     `/api/files/image?session=${encodeURIComponent(sessionId)}&path=${encodeURIComponent(ref)}`,
+  /** Where a link saves a local file from, whole and as it is on disk. */
+  fileDownloadUrl: (sessionId: string, ref: string) =>
+    `/api/files/download?session=${encodeURIComponent(sessionId)}&path=${encodeURIComponent(ref)}`,
   /**
    * What the disk says about a batch of paths, for the session's file index. One
    * request for the whole panel; see the route for why a read is a POST.
