@@ -303,23 +303,28 @@ export function registerFileRoutes(app: FastifyInstance, ctx: AppContext): void 
       if (!resolved.ok) return reply.code(resolved.code).send({ error: resolved.error });
       const file = resolved.path;
 
+      // Opened first and measured through the handle: measured by path, a file
+      // replaced in between would go out under the old one's size, cut short and
+      // reported as complete. And before anything is answered, so one that will
+      // not open is a 500 with its reason.
+      let fh: Awaited<ReturnType<typeof fsp.open>> | undefined;
       let stat: Awaited<ReturnType<typeof fsp.stat>>;
       try {
-        stat = await fsp.stat(file);
-      } catch {
-        log.debug(`nothing to download: ${file}`);
-        return reply.code(404).send({ error: `File no longer exists: ${file}` });
-      }
-      if (!stat.isFile()) return reply.code(404).send({ error: `Not a file: ${file}` });
-
-      // Opened before anything is answered: a file that is there and will not
-      // open must be a 500 with its reason, not a download that dies at zero.
-      let fh: Awaited<ReturnType<typeof fsp.open>>;
-      try {
         fh = await fsp.open(file, 'r');
+        stat = await fh.stat();
       } catch (err) {
+        await fh?.close();
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT' || code === 'ENOTDIR') {
+          log.debug(`nothing to download: ${file}`);
+          return reply.code(404).send({ error: `File no longer exists: ${file}` });
+        }
         log.warn(`could not open ${file} to download it: ${String(err)}`);
         return reply.code(500).send({ error: `Failed to read: ${String(err)}` });
+      }
+      if (!stat.isFile()) {
+        await fh.close();
+        return reply.code(404).send({ error: `Not a file: ${file}` });
       }
 
       reply
@@ -336,7 +341,16 @@ export function registerFileRoutes(app: FastifyInstance, ctx: AppContext): void 
       // Stops at the size just announced: a live transcript or a log goes on
       // growing while it is read, and bytes past `Content-Length` are a
       // protocol error rather than a longer file.
-      return reply.send(fh.createReadStream({ start: 0, end: stat.size - 1 }));
+      const body = fh.createReadStream({ start: 0, end: stat.size - 1 });
+      // One that SHRINKS ends short of it with no error, and the browser would
+      // wait for the rest until the idle connection times out. Closing it is the
+      // only way left to say so: the headers are gone.
+      body.on('end', () => {
+        if (body.bytesRead >= stat.size) return;
+        log.warn(`${file} got shorter while it was being downloaded: sent ${String(body.bytesRead)} of ${String(stat.size)} bytes`);
+        reply.raw.destroy();
+      });
+      return reply.send(body);
     },
   );
 
