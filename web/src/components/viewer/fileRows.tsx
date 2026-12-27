@@ -138,7 +138,7 @@ export function Tally({ tally, title }: { tally: LineTally; title?: string }) {
 }
 
 /** The parts of a row's second line, a dot between the ones that are there. */
-function Facts({ dir, facts }: { dir?: string; facts: ReactNode[] }) {
+export function Facts({ dir, facts }: { dir?: string; facts: ReactNode[] }) {
   const shown = facts.filter((f) => f !== null && f !== undefined && f !== false && f !== '');
   if (!dir && shown.length === 0) return null;
   return (

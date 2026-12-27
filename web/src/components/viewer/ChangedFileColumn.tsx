@@ -1,15 +1,17 @@
 import type { FileChange, ToolDiff, Turn } from '@claude-history/shared';
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { addTallies, creates, type LineTally, tallyOf } from '../../lib/changedFiles.ts';
+import { type ChangeSpot, spotOf } from '../../lib/changeSpot.ts';
 import { normalisePath } from '../../lib/fileRefs.ts';
-import { placeLabel, placeOf } from '../../lib/filePlaces.ts';
-import { formatDateTime, formatDateTimeShort } from '../../lib/format.ts';
+import { placeOf } from '../../lib/filePlaces.ts';
+import { formatDateTime } from '../../lib/format.ts';
 import { diffsByCall, fileOfDiff, lineEndingChange, toGitFileDiff } from '../../lib/toolDiff.ts';
-import { actionClass, jumpClass } from '../controlClass.ts';
+import { useWrapLines } from '../../lib/wrapLines.ts';
+import { jumpClass } from '../controlClass.ts';
 import { FileDiffBody } from '../git/DiffView.tsx';
 import { useFileRefs } from './FileRefContext.ts';
-import { FileLink } from './FileRefLink.tsx';
-import { FileKindIcon, FileName, Tally } from './fileRows.tsx';
+import { ColumnBar, ColumnHeader, FileTabs, StepNav, type StopPlace, useStops, WrapButton } from './columnParts.tsx';
+import { Tally } from './fileRows.tsx';
 
 type Edit = FileChange['edits'][number];
 
@@ -21,17 +23,25 @@ const NO_DIFF: Record<NonNullable<Edit['noDiff']>, string> = {
   'too-large': 'Changed — its diff is too large to carry here.',
 };
 
+/**
+ * As wide as the column, and staying there while a long line is read: what is in
+ * a box as wide as its longest line would otherwise leave with its margin.
+ */
+const FIT = 'sticky left-0 w-[100cqw]';
+
 function EditBlock({
   edit,
   path,
   tally,
   diff,
+  wrap,
   onGoToCall,
 }: {
   edit: Edit;
   path: string;
   tally: LineTally;
   diff: ToolDiff | undefined;
+  wrap: boolean;
   onGoToCall: (toolUseId: string) => void;
 }) {
   const bash = edit.tool === 'Bash';
@@ -44,12 +54,20 @@ function EditBlock({
   const toolUseId = edit.toolUseId;
   return (
     // A file can carry hundreds of changes, and only the ones on screen are
-    // worth laying out: the height is a guess until each is first reached.
+    // worth laying out: the height is a guess until each is first reached. Not
+    // when they scroll sideways, where one that was not laid out has no width to
+    // give the bar they share. `clip` and not `hidden`, which would be a scroller
+    // of its own and hold the header that has to stay in view (`-top-2`: past the
+    // column's own padding).
     <section
       data-file-change
-      className="overflow-hidden rounded border border-[var(--border)] [contain-intrinsic-size:auto_16rem] [content-visibility:auto]"
+      className={`overflow-clip border-[var(--border)] ${
+        wrap ? 'rounded border [contain-intrinsic-size:auto_16rem] [content-visibility:auto]' : 'w-max min-w-full border-y'
+      }`}
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--border)] bg-[var(--bg-raised)]/60 px-2 py-1 text-[11px] text-[var(--text-dim)]">
+      <div
+        className={`sticky -top-2 z-[2] flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--bg-raised)_60%,var(--bg))] px-2 py-1 text-[11px] text-[var(--text-dim)] ${wrap ? '' : FIT}`}
+      >
         <span
           className={`rounded px-1.5 py-px text-[10px] font-semibold uppercase ${
             bash ? 'bg-[var(--accent)]/15 text-[var(--accent)]' : 'bg-sky-500/15 text-sky-400'
@@ -75,24 +93,24 @@ function EditBlock({
         )}
       </div>
       {edit.noDiff ? (
-        <p className="px-2 py-1.5 text-[11px] text-[var(--text-dim)]">{NO_DIFF[edit.noDiff]}</p>
+        <p className={`px-2 py-1.5 text-[11px] text-[var(--text-dim)] ${wrap ? '' : FIT}`}>{NO_DIFF[edit.noDiff]}</p>
       ) : endings ? (
-        <p className="px-2 py-1.5 text-[11px] text-[var(--text-dim)]">
+        <p className={`px-2 py-1.5 text-[11px] text-[var(--text-dim)] ${wrap ? '' : FIT}`}>
           Only the line endings changed: every line reads the same.
         </p>
       ) : git ? (
         // The diff Claude Code recorded, with its line numbers and its context —
         // the strings below are only what the call asked for, and say neither.
-        <FileDiffBody file={git} />
+        <FileDiffBody file={git} reading={{ wrap }} />
       ) : (
         <>
           {edit.oldString !== null && (
-            <pre className="border-b border-[var(--border)] bg-red-500/5 p-2 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-red-200/90">
+            <pre className={`border-b border-[var(--border)] bg-red-500/5 p-2 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-red-200/90 ${wrap ? '' : FIT}`}>
               {edit.oldString}
             </pre>
           )}
           {edit.newString !== null && (
-            <pre className="bg-emerald-500/5 p-2 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-emerald-200/90">
+            <pre className={`bg-emerald-500/5 p-2 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-emerald-200/90 ${wrap ? '' : FIT}`}>
               {edit.newString}
             </pre>
           )}
@@ -122,63 +140,58 @@ export function ChangedFileColumn({
   path,
   fileChanges,
   turns,
+  from,
+  onShowFile,
   onGoToCall,
   onClose,
 }: {
   path: string;
   fileChanges: FileChange[];
   turns: Turn[];
+  /** Where the reader was in it, when they come back from the file. */
+  from: StopPlace | null;
+  /** The file itself, at the change being read, and where that was in here. */
+  onShowFile: (spot: ChangeSpot | null, from: StopPlace) => void;
   onGoToCall: (toolUseId: string) => void;
   onClose: () => void;
 }) {
-  const ctx = useFileRefs();
+  const projectPath = useFileRefs()?.projectPath ?? '';
+  const [wrap, toggleWrap] = useWrapLines();
+  const scroller = useRef<HTMLDivElement>(null);
   const key = normalisePath(path);
   const change = useMemo(() => fileChanges.find((f) => normalisePath(f.path) === key) ?? null, [fileChanges, key]);
   const diffs = diffsByCall(turns);
   const tallies = useMemo(() => (change ? change.edits.map((e) => tallyOf(e, change.path, diffs)) : []), [change, diffs]);
-  const place = placeOf(change?.path ?? path, ctx?.projectPath ?? '');
-  const first = change?.edits[0]?.timestamp ?? null;
-  const last = change?.edits.at(-1)?.timestamp ?? null;
   const n = change?.edits.length ?? 0;
+  const stops = useStops(scroller, '[data-file-change]', n, from);
 
   return (
     <>
-      <div className="flex shrink-0 items-center gap-2.5 border-b border-[var(--border)] px-4 py-2 max-md:px-3">
-        <FileKindIcon name={place.name} />
-        <span className="min-w-0 flex-1" title={change?.path ?? path}>
-          <FileName name={place.name} />
-          <span className="truncate-start block truncate text-[11px] leading-4 text-[var(--text-dim)]">
-            {placeLabel(place)}
-          </span>
-        </span>
-        <Tally tally={addTallies(tallies)} title="Added and removed across every change, not the net difference" />
-        <button
-          type="button"
-          onClick={onClose}
-          title="Close (Esc)"
-          aria-label="Close"
-          className="shrink-0 cursor-pointer rounded px-2 py-0.5 text-[var(--text-dim)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] max-md:min-h-10 max-md:px-3 max-md:text-lg"
-        >
-          ✕
-        </button>
-      </div>
-      <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-4 py-1.5 text-[11px] text-[var(--text-dim)] max-md:px-3">
-        <span className="min-w-0 flex-1">
-          {n} change{n === 1 ? '' : 's'}
-          {first && ` · ${formatDateTimeShort(first)}${last && last !== first ? ` → ${formatDateTimeShort(last)}` : ''}`}
-        </span>
-        {ctx && change && (
-          <FileLink
-            ctx={ctx}
-            fileRef={{ path: change.path, kind: 'absolute' }}
-            title={`Open ${change.path} as it is now`}
-            className={`${actionClass} shrink-0`}
-          >
-            Open file
-          </FileLink>
-        )}
-      </div>
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2">
+      <ColumnHeader
+        place={placeOf(change?.path ?? path, projectPath)}
+        title={change?.path ?? path}
+        right={<Tally tally={addTallies(tallies)} title="Added and removed across every change, not the net difference" />}
+        onClose={onClose}
+      />
+      {change && (
+        <ColumnBar>
+          <FileTabs
+            view="changes"
+            changes={n}
+            onShow={() => {
+              const at = change.edits[stops.at];
+              onShowFile(spotOf(at?.toolUseId ? diffs.get(at.toolUseId) : undefined, change.path), stops.place());
+            }}
+          />
+          <StepNav at={stops.at} count={n} what="change" onGo={stops.go} />
+          <WrapButton wrap={wrap} onToggle={toggleWrap} scroller={scroller} />
+        </ColumnBar>
+      )}
+      <div
+        ref={scroller}
+        data-column-scroller
+        className={`min-h-0 flex-1 space-y-2 [container-type:inline-size] ${wrap ? 'overflow-x-hidden overflow-y-auto p-2' : 'overflow-auto py-2'}`}
+      >
         {change ? (
           change.edits.map((edit, i) => (
             <EditBlock
@@ -187,6 +200,7 @@ export function ChangedFileColumn({
               path={change.path}
               tally={tallies[i]}
               diff={edit.toolUseId ? diffs.get(edit.toolUseId) : undefined}
+              wrap={wrap}
               onGoToCall={onGoToCall}
             />
           ))

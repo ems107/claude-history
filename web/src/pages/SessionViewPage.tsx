@@ -23,6 +23,7 @@ import { useReadMarks } from '../api/useReadMarks.ts';
 import { useShells } from '../api/useShells.ts';
 import { draftSessionDetail } from '../lib/draftSession.ts';
 import { CHANGED_FILE_PARAM } from '../lib/changedFiles.ts';
+import type { ChangeSpot } from '../lib/changeSpot.ts';
 import { FILE_PARAM, type FileRef, formatFileRef, normalisePath, parseFileRef } from '../lib/fileRefs.ts';
 import { handover } from '../lib/handover.ts';
 import { collectMentionedFiles, filterMentions } from '../lib/mentionedFiles.ts';
@@ -53,6 +54,7 @@ import { useWindowFocused } from '../lib/windowFocus.ts';
 import { Composer } from '../components/viewer/Composer.tsx';
 import { FindBar, FindButton, useFindBar } from '../components/viewer/FindBar.tsx';
 import { ChangedFileColumn } from '../components/viewer/ChangedFileColumn.tsx';
+import type { StopPlace } from '../components/viewer/columnParts.tsx';
 import { FileChangesPanel } from '../components/viewer/FileChangesPanel.tsx';
 import { MentionedFilesPanel } from '../components/viewer/MentionedFilesPanel.tsx';
 import { SessionFilesPanel } from '../components/viewer/SessionFilesPanel.tsx';
@@ -544,7 +546,20 @@ export function SessionViewPage() {
    * branch name would open on a comparison nobody asked for.
    */
   const openRevisionFile = useCallback((path: string) => setColumn({ [REV_FILE_PARAM]: path }), [setColumn]);
-  const openChangedFile = useCallback((path: string) => setColumn({ [CHANGED_FILE_PARAM]: path }), [setColumn]);
+  /**
+   * Going back and forth between a file and what was changed in it: which change
+   * was being read, for the file to open at, and where that was, for the way
+   * back. It belongs to the tabs alone. Opened from anywhere else, either of them
+   * starts where it always does.
+   */
+  const [crossing, setCrossing] = useState<{ file: string; spot: ChangeSpot | null; from: StopPlace } | null>(null);
+  const openChangedFile = useCallback(
+    (path: string) => {
+      setCrossing(null);
+      setColumn({ [CHANGED_FILE_PARAM]: path });
+    },
+    [setColumn],
+  );
   /** One request — from the Requests panel, or from the context pill of the reply it produced. */
   const openRequest = useCallback((rid: string) => setColumn({ [REQUEST_PARAM]: rid }), [setColumn]);
 
@@ -557,7 +572,10 @@ export function SessionViewPage() {
       // copied link should open that file in that session, not carry somebody
       // else's search marks along.
       hrefFor: (ref: FileRef) => `/session/${id}?${FILE_PARAM}=${encodeURIComponent(formatFileRef(ref))}`,
-      openFile: (ref: FileRef) => setColumn({ [FILE_PARAM]: formatFileRef(ref) }),
+      openFile: (ref: FileRef) => {
+        setCrossing(null);
+        setColumn({ [FILE_PARAM]: formatFileRef(ref) });
+      },
     }),
     [id, projectPath, setColumn],
   );
@@ -568,6 +586,11 @@ export function SessionViewPage() {
   const openFilePath = fileRef
     ? normalisePath(fileRef.kind === 'absolute' ? fileRef.path : `${projectPath}/${fileRef.path}`)
     : null;
+  /** What the session changed in it, which is the other tab of that column. */
+  const openFileChange = useMemo(
+    () => (openFilePath ? (session?.fileChanges.find((f) => normalisePath(f.path) === openFilePath) ?? null) : null),
+    [openFilePath, session?.fileChanges],
+  );
   const columnOpen = !!(revFileParam || fileRef || changedFile || requestId || agentId);
 
   /**
@@ -2100,6 +2123,11 @@ export function SessionViewPage() {
                 path={changedFile}
                 fileChanges={session.fileChanges}
                 turns={session.turns}
+                from={crossing?.file === normalisePath(changedFile) ? crossing.from : null}
+                onShowFile={(spot, from) => {
+                  setCrossing({ file: normalisePath(changedFile), spot, from });
+                  setColumn({ [FILE_PARAM]: formatFileRef({ path: changedFile, kind: 'absolute' }) });
+                }}
                 onGoToCall={(toolUseId) => jumpTo(TOOL_PARAM, toolUseId)}
                 onClose={closeColumn}
               />
@@ -2115,6 +2143,13 @@ export function SessionViewPage() {
                 sessionId={id}
                 projectPath={projectPath}
                 fileRef={fileRef}
+                spot={crossing && crossing.file === openFilePath ? crossing.spot : null}
+                changes={
+                  openFileChange && {
+                    count: openFileChange.edits.length,
+                    onShow: () => setColumn({ [CHANGED_FILE_PARAM]: openFileChange.path }),
+                  }
+                }
                 onClose={closeColumn}
               />
             </SideColumn>

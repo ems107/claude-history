@@ -1,8 +1,9 @@
 import type { GitDiffLineKind, GitFileDiff, GitHunk } from '@claude-history/shared';
 import { useMemo, useState } from 'react';
-import { pairedRuns, wordDiff, type WordSpan } from '../../lib/gitWordDiff.ts';
 import { useIsMobile } from '../../lib/mobile.ts';
 import { FoldHeader } from '../FoldHeader.tsx';
+import { diffLineKey, MARK, SIGN, TONE, useWordMarks } from './diffParts.tsx';
+import { type Reading, ReadingHunk, sharedIndent } from './ReadingHunk.tsx';
 
 /**
  * A unified diff, rendered by hand.
@@ -14,27 +15,11 @@ import { FoldHeader } from '../FoldHeader.tsx';
  * viewer's file-changes panel already established. This is a hundred lines and
  * gives all of it.
  *
- * `whitespace-pre`, never `pre-wrap`: a fixed row height is what keeps the two
- * gutters aligned down a whole file, and it leaves the door open to
- * virtualising a twenty-thousand-line diff later. The body scrolls sideways,
- * which is what every real diff viewer does.
+ * `whitespace-pre`, never `pre-wrap`: a fixed row height leaves the door open to
+ * virtualising a twenty-thousand-line diff later. Each file scrolls sideways on
+ * its own. A column that is only read has other needs, and a hunk of its own
+ * (`ReadingHunk`).
  */
-const TONE: Record<GitDiffLineKind, string> = {
-  ctx: 'text-[var(--text)]/70',
-  add: 'bg-emerald-500/5 text-emerald-200/90',
-  del: 'bg-red-500/5 text-red-200/90',
-  conflict: 'bg-amber-500/10 text-amber-300',
-  meta: 'text-[var(--text-dim)] italic',
-};
-
-const SIGN: Record<GitDiffLineKind, string> = {
-  ctx: ' ',
-  add: '+',
-  del: '−',
-  conflict: '!',
-  meta: '\\',
-};
-
 const STATUS_LABEL: Record<string, string> = {
   A: 'added',
   M: 'modified',
@@ -43,12 +28,6 @@ const STATUS_LABEL: Record<string, string> = {
   C: 'copied',
   T: 'type changed',
   U: 'unmerged',
-};
-
-/** The mark inside a changed line. Spans, not the Highlight API: this DOM is ours and it is stable. */
-const MARK: Partial<Record<GitDiffLineKind, string>> = {
-  add: 'rounded-[2px] bg-emerald-500/25',
-  del: 'rounded-[2px] bg-red-500/25',
 };
 
 export interface HunkActions {
@@ -77,15 +56,6 @@ export interface HunkActions {
   reaching?: boolean;
 }
 
-/**
- * How one row of a diff is named, inside one file.
- *
- * Exported because a second feature now names rows too: the Revision panel
- * marks the ones a remark was left on, and a second spelling of this string
- * would be a mark that silently lands on nothing.
- */
-export const diffLineKey = (hunkIndex: number, lineIndex: number): string => `${hunkIndex}:${lineIndex}`;
-const lineKey = diffLineKey;
 
 /**
  * The line on the other side of the same edit, or null when there is none.
@@ -139,18 +109,7 @@ function Hunk({
   marked?: ReadonlySet<string>;
 }) {
   const mobile = useIsMobile();
-  // Which lines pair up as one edit, and therefore what to mark inside them.
-  const marks = useMemo(() => {
-    const pairs = pairedRuns(hunk.lines.map((l) => l.kind));
-    const out = new Map<number, WordSpan[]>();
-    for (const [delIndex, addIndex] of pairs) {
-      const result = wordDiff(hunk.lines[delIndex].text, hunk.lines[addIndex].text);
-      if (!result) continue;
-      out.set(delIndex, result.del);
-      out.set(addIndex, result.add);
-    }
-    return out;
-  }, [hunk]);
+  const marks = useWordMarks(hunk);
 
   return (
     <>
@@ -204,11 +163,11 @@ function Hunk({
         const spans = marks.get(i);
         const changed = line.kind === 'add' || line.kind === 'del';
         const pickable = !!actions?.onPick && changed;
-        const isPicked = actions?.picked?.has(lineKey(index, i)) === true;
+        const isPicked = actions?.picked?.has(diffLineKey(index, i)) === true;
         return (
           <div
             key={i}
-            data-line={changed ? lineKey(index, i) : undefined}
+            data-line={changed ? diffLineKey(index, i) : undefined}
             // Where this row IS, for a reader selecting text across it. On
             // every row and not only the changed ones, because a remark can
             // start on a line of context — and unlike `data-line` this says
@@ -226,7 +185,7 @@ function Hunk({
               // a fill: the row already carries a colour that says what kind of
               // change it is, and painting over that would trade a fact for an
               // annotation.
-              marked?.has(lineKey(index, i)) ? 'border-l-2 border-amber-400' : ''
+              marked?.has(diffLineKey(index, i)) ? 'border-l-2 border-amber-400' : ''
             }`}
           >
             {/* A checkbox column only where there is something to pick, so the
@@ -309,13 +268,18 @@ export function FileDiffBody({
   actions,
   onExpand,
   marked,
+  reading,
 }: {
   file: GitFileDiff;
   actions?: HunkActions;
   onExpand?: () => void;
+  /** Drawn to be read, in a column that does the scrolling. It has no actions there. */
+  reading?: Reading;
   /** Rows somebody has left a remark on, by `diffLineKey`. */
   marked?: ReadonlySet<string>;
 }) {
+  const phone = useIsMobile();
+  const dedent = useMemo(() => (reading?.wrap && phone ? sharedIndent(file) : 0), [reading?.wrap, phone, file]);
   return (
     /**
      * **The inner `w-max` is what makes a wide diff still look like a diff.**
@@ -332,8 +296,8 @@ export function FileDiffBody({
     // `data-file-path` is what a selection is traced back to: a remark on a
     // diff has to name the file it is about, and the hunks below carry only
     // their own index.
-    <div data-file-path={file.path} className="overflow-x-auto">
-      <div className="w-max min-w-full">
+    <div data-file-path={file.path} className={reading ? undefined : 'overflow-x-auto'}>
+      <div className={reading?.wrap ? undefined : 'w-max min-w-full'}>
       {file.binary ? (
         <p className="px-2 py-2 text-[11px] text-[var(--text-dim)]">Binary file — no text to compare.</p>
       ) : file.tooLarge ? (
@@ -346,9 +310,13 @@ export function FileDiffBody({
           No textual changes — a mode change or a rename with identical content.
         </p>
       ) : (
-        file.hunks.map((hunk, i) => (
-          <Hunk key={i} hunk={hunk} index={i} actions={actions} onExpand={onExpand} marked={marked} />
-        ))
+        file.hunks.map((hunk, i) =>
+          reading ? (
+            <ReadingHunk key={i} hunk={hunk} index={i} wrap={reading.wrap} dedent={dedent} marked={marked} />
+          ) : (
+            <Hunk key={i} hunk={hunk} index={i} actions={actions} onExpand={onExpand} marked={marked} />
+          ),
+        )
       )}
       </div>
     </div>
