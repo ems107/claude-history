@@ -43,17 +43,21 @@ export function renderedText(root: HTMLElement): string {
   return out;
 }
 
-/** Where a selection falls in that string, or null if either end is not text. */
+/**
+ * Where a selection falls in that string, or null for one that is not all in it.
+ *
+ * An end is often an ELEMENT and not text: a triple click takes its whole line
+ * and stops at the start of the next one, before anything in it. So each end is
+ * measured as the text that comes before it, which is one question for both.
+ */
 export function offsetsOf(root: HTMLElement, range: Range): { start: number; end: number } | null {
-  let pos = 0;
-  let start = -1;
-  let end = -1;
-  for (const node of textNodesIn(root)) {
-    if (node === range.startContainer) start = pos + range.startOffset;
-    if (node === range.endContainer) end = pos + range.endOffset;
-    pos += node.data.length;
-  }
-  return start >= 0 && end > start ? { start, end } : null;
+  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
+  const before = document.createRange();
+  before.selectNodeContents(root);
+  before.setEnd(range.startContainer, range.startOffset);
+  const start = before.toString().length;
+  const end = start + range.toString().length;
+  return end > start ? { start, end } : null;
 }
 
 /**

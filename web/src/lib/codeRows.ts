@@ -21,6 +21,9 @@ export function leadOf(text: string): { lead: string; columns: number } {
   return { lead, columns };
 }
 
+/** As much of a line's markup as can hold its bullet and the tags around it. */
+const HANG_WITHIN = 160;
+
 /**
  * How far a line's own second row steps in: past the bullet, for a list item.
  * Prose is what wraps most, and a bullet is what a reader finds the next item by.
@@ -83,7 +86,8 @@ export function codeRows(markup: string[], target: number | null, targetEnd: num
     const m = /^((?:<span[^>]*>)*)([ \t]+)/.exec(markup[i]);
     const lead = m?.[2] ?? '';
     const rest = m ? m[1] + markup[i].slice(m[0].length) : markup[i];
-    const style = lineIndent(leadOf(lead).columns, hangOf(rest));
+    // Asked of the words: a bullet is a token of its own in highlighted markdown.
+    const style = lineIndent(leadOf(lead).columns, hangOf(rest.slice(0, HANG_WITHIN).replace(/<[^>]*>/g, '')));
     const marked = target !== null && n >= target && n <= (targetEnd ?? target);
     out += `<div data-n="${String(n)}"${marked ? ' data-target' : ''}><code class="code-line"${
       style ? ` style="--lead:${String(style['--lead'])};--hang:${String(style['--hang'])}"` : ''

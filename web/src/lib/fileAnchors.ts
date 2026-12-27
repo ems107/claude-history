@@ -1,4 +1,4 @@
-import { rangeOf } from './anchors.ts';
+import { rangeOf, renderedText } from './anchors.ts';
 
 /**
  * Where a remark on a FILE points, and — as much to the point — what it does
@@ -16,13 +16,34 @@ import { rangeOf } from './anchors.ts';
  * passage nobody pointed at — which is worse than not painting it, because it
  * is wrong instead of merely missing.
  *
- * So the offsets are trusted or the passage goes unpainted, and either way the
- * remark is untouched: it was frozen the moment it was written, and what it
- * says — the path, the lines, the quote, the note — is what gets copied out.
+ * So the offsets are believed only where the words at them are still the ones
+ * quoted, and otherwise the passage goes unpainted. Either way the remark is
+ * untouched: it was frozen the moment it was written, and what it says — the
+ * path, the lines, the quote, the note — is what gets copied out.
+ *
+ * The second try is for remarks from when a file nobody coloured was drawn with
+ * its CRLFs: their offsets count a character more for every line before them.
  */
-export function resolveFileAnchor(root: HTMLElement, comment: { start: number; end: number }): Range | null {
+export function resolveFileAnchor(
+  root: HTMLElement,
+  comment: { start: number; end: number; quote: string },
+): Range | null {
   if (comment.start < 0 || comment.end <= comment.start) return null;
-  return rangeOf(root, comment.start, comment.end);
+  const quoted = (range: Range | null) =>
+    // Only its beginning: what is stored is cut to a length.
+    range && range.toString().replaceAll('\r', '').trim().startsWith(comment.quote.replaceAll('\r', '').trim()) ? range : null;
+  const there = quoted(rangeOf(root, comment.start, comment.end));
+  if (there) return there;
+  const text = renderedText(root);
+  return quoted(rangeOf(root, withoutReturns(text, comment.start), withoutReturns(text, comment.end)));
+}
+
+/** An offset that counted every newline as two characters, in a text where it is one. */
+function withoutReturns(text: string, offset: number): number {
+  let counted = 0;
+  let i = 0;
+  while (i < text.length && counted < offset) counted += text[i++] === '\n' ? 2 : 1;
+  return i;
 }
 
 /**

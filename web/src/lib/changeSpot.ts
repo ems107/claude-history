@@ -1,6 +1,12 @@
 import type { ToolDiff } from '@claude-history/shared';
 import { fileOfDiff } from './toolDiff.ts';
 
+/** Lines a change wrote one after another, and the line the first of them was on. */
+interface Run {
+  lines: string[];
+  near: number;
+}
+
 /**
  * One change, as something to look for in the file as it is NOW.
  *
@@ -9,30 +15,37 @@ import { fileOfDiff } from './toolDiff.ts';
  * number only says which of several places to believe.
  */
 export interface ChangeSpot {
-  /** What it wrote, in runs of consecutive lines. */
-  runs: string[][];
-  /** The line it was on when it was made. */
+  runs: Run[];
+  /** Where it was when it was made, for a change that cannot be found any more. */
   near: number;
 }
 
 const bare = (line: string) => line.replace(/\r$/, '');
 
+/**
+ * Blank lines are left out of both sides. They say nothing about where a change
+ * is, and Claude Code leaves them out of what a Bash command changed, so lines
+ * that follow one another there may have had one between them.
+ */
 export function spotOf(diff: ToolDiff | undefined, path: string): ChangeSpot | null {
   const hunks = (diff && fileOfDiff(diff, path))?.hunks ?? [];
   // A file it created is all of it: there is no place in it to go to.
   if (!diff || diff.newFileLines !== null || hunks.length === 0) return null;
-  const runs: string[][] = [];
+  const runs: Run[] = [];
   let near = 0;
   for (const h of hunks) {
     let line = h.newStart;
-    let run: string[] = [];
-    for (const raw of [...h.lines, ' ']) {
+    let run: Run | null = null;
+    for (const raw of h.lines) {
       if (raw[0] === '+') {
-        run.push(bare(raw.slice(1)));
         near ||= line;
+        const text = bare(raw.slice(1));
+        if (text.trim()) {
+          if (!run) runs.push((run = { lines: [], near: line }));
+          run.lines.push(text);
+        }
       } else {
-        if (run.some((l) => l.trim())) runs.push(run);
-        run = [];
+        run = null;
         // A change that only took lines away is where they were.
         if (raw[0] === '-') near ||= line;
       }
@@ -42,14 +55,32 @@ export function spotOf(diff: ToolDiff | undefined, path: string): ChangeSpot | n
   return near ? { runs, near } : null;
 }
 
-/** Where a run of lines is in the file: the nearest one to where it was. */
-function find(lines: string[], run: string[], near: number): number | null {
-  let best: number | null = null;
-  for (let i = 0; i + run.length <= lines.length; i++) {
-    if (lines[i] !== run[0] || !run.every((l, k) => lines[i + k] === l)) continue;
-    if (best === null || Math.abs(i + 1 - near) < Math.abs(best - near)) best = i + 1;
+/** Letters and digits enough in one line for it to be a line and not a `}` or a `return null;`. */
+const TELLING = 16;
+
+/** The file's lines with something in them, and where each one is. */
+interface Written {
+  text: string;
+  n: number;
+}
+
+/**
+ * Where a run is: the nearest of the places it occurs in to where it was. A run
+ * with nothing telling in it has to be the only one there is, or the place is a
+ * guess — and the nearest closing brace is nobody's change.
+ */
+function find(file: Written[], run: Run): { line: number; endLine: number } | null {
+  const telling =
+    run.lines.length > 2 || run.lines.some((l) => l.replace(/[^\p{L}\p{N}]/gu, '').length >= TELLING);
+  let best: { line: number; endLine: number } | null = null;
+  let places = 0;
+  for (let i = 0; i + run.lines.length <= file.length; i++) {
+    if (!run.lines.every((l, k) => file[i + k].text === l)) continue;
+    places++;
+    const at = { line: file[i].n, endLine: file[i + run.lines.length - 1].n };
+    if (!best || Math.abs(at.line - run.near) < Math.abs(best.line - run.near)) best = at;
   }
-  return best;
+  return telling || places === 1 ? best : null;
 }
 
 /**
@@ -59,10 +90,11 @@ function find(lines: string[], run: string[], near: number): number | null {
  * false, and a scroll to about there is still better than the top of the file.
  */
 export function locateSpot(text: string, spot: ChangeSpot): { line: number; endLine: number; exact: boolean } {
-  const lines = text.split('\n').map(bare);
+  const lines = text.split('\n');
+  const file = lines.map((l, i): Written => ({ text: bare(l), n: i + 1 })).filter((l) => l.text.trim());
   for (const run of spot.runs) {
-    const at = find(lines, run, spot.near);
-    if (at !== null) return { line: at, endLine: at + run.length - 1, exact: true };
+    const at = find(file, run);
+    if (at) return { ...at, exact: true };
   }
   const line = Math.min(spot.near, lines.length);
   return { line, endLine: line, exact: false };

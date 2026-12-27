@@ -148,7 +148,7 @@ export function RevisionDiffColumn({
       <div
         ref={scroller}
         data-column-scroller
-        className={`min-h-0 flex-1 ${wrap ? 'overflow-x-hidden overflow-y-auto' : 'overflow-auto'}`}
+        className={`min-h-0 flex-1 [container-type:inline-size] ${wrap ? 'overflow-x-hidden overflow-y-auto' : 'overflow-auto'}`}
       >
         {!base ? (
           <p className="px-2 py-2 text-[11px] text-[var(--text-dim)]">Choose a branch to compare against.</p>
@@ -163,41 +163,45 @@ export function RevisionDiffColumn({
             <span className="font-mono">{path}</span> is not in this comparison any more.
           </p>
         ) : (
-          <SelectionCommentLayer
-            boxRef={box}
-            placeholder="What should change here?"
-            // Asked before the button appears, so a selection that cannot be
-            // quoted as one fragment — across two hunks, or in the sentence
-            // that stands in for a binary file — never gets as far as somebody
-            // typing a note into it and losing it.
-            canComment={(range) => locateSelection(range)?.path === path}
-            onAdd={({ range, quote, text }) => {
-              const at = locateSelection(range);
-              // The belt to that braces, and unreachable through the button.
-              if (!at || at.path !== path || !comparisonKey || !current || !base) return;
-              const hunk = file.hunks[at.hunkIndex];
-              if (!hunk) return;
-              const start = lineOfRow(hunk.lines[at.startRow]);
-              const end = lineOfRow(hunk.lines[at.endRow]);
-              write.mutate({
-                id: newId(),
-                currentBranch: current,
-                baseBranch: base,
-                path,
-                quote,
-                diffText: rawHunkText(hunk),
-                line: start.line,
-                // Only where both ends are the same side of the diff: a run
-                // that starts on a removal and ends on an addition has two
-                // numbering systems in it, and one of them would be a lie.
-                endLine: end.side === start.side ? end.line : start.line,
-                side: start.side,
-                text,
-              });
-            }}
-          >
-            <FileDiffBody file={file} marked={marked} reading={{ wrap }} />
-          </SelectionCommentLayer>
+          // As wide as what is in it: the button is kept inside this box, and the
+          // code being commented on may be far to the right.
+          <div className={wrap ? undefined : 'w-max min-w-full'}>
+            <SelectionCommentLayer
+              boxRef={box}
+              placeholder="What should change here?"
+              // Asked before the button appears, so a selection that cannot be
+              // quoted as one fragment — across two hunks, or in the sentence
+              // that stands in for a binary file — never gets as far as somebody
+              // typing a note into it and losing it.
+              canComment={(range) => locateSelection(range)?.path === path}
+              onAdd={({ range, quote, text }) => {
+                const at = locateSelection(range);
+                // The belt to that braces, and unreachable through the button.
+                if (!at || at.path !== path || !comparisonKey || !current || !base) return;
+                const hunk = file.hunks[at.hunkIndex];
+                if (!hunk) return;
+                const start = lineOfRow(hunk.lines[at.startRow]);
+                const end = lineOfRow(hunk.lines[at.endRow]);
+                write.mutate({
+                  id: newId(),
+                  currentBranch: current,
+                  baseBranch: base,
+                  path,
+                  quote,
+                  diffText: rawHunkText(hunk),
+                  line: start.line,
+                  // Only where both ends are the same side of the diff: a run
+                  // that starts on a removal and ends on an addition has two
+                  // numbering systems in it, and one of them would be a lie.
+                  endLine: end.side === start.side ? end.line : start.line,
+                  side: start.side,
+                  text,
+                });
+              }}
+            >
+              <FileDiffBody file={file} marked={marked} reading={{ wrap }} />
+            </SelectionCommentLayer>
+          </div>
         )}
       </div>
     </>

@@ -66,6 +66,7 @@ function EditBlock({
       }`}
     >
       <div
+        data-stays
         className={`sticky -top-2 z-[2] flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--bg-raised)_60%,var(--bg))] px-2 py-1 text-[11px] text-[var(--text-dim)] ${wrap ? '' : FIT}`}
       >
         <span

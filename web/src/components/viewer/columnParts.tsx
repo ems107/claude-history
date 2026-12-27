@@ -36,7 +36,11 @@ export function ColumnHeader({
           <FileName name={place.name} />
           {marks}
         </span>
-        <Facts dir={placeLabel(place)} facts={facts} />
+        {/* Clipped, and not only the folder in it: at the narrowest a column goes
+            the rest of the line reached the buttons. */}
+        <span className="block overflow-hidden">
+          <Facts dir={placeLabel(place)} facts={facts} />
+        </span>
       </span>
       {right}
       <button
@@ -103,46 +107,69 @@ const SETTLE_FRAMES = 12;
 /**
  * Scrolls `box` until `el` is `y` pixels from its top, and keeps it there for a
  * moment. What is off the screen has only a guessed height until it is drawn
- * (`content-visibility`), so the place moves as the scroll arrives at it.
+ * (`content-visibility`), so the place moves as the scroll arrives at it. What
+ * `el` is in is drawn for as long as it is held: skipped, it would have no place
+ * to be put at, and the scroll that followed would leave it behind for good.
  *
  * Returns how to let go of it early.
  */
 export function holdAt(box: HTMLElement, el: Element, y: number, done?: () => void): () => void {
+  const block = el.closest<HTMLElement>('[data-file-change], [data-n]');
+  const release = () => block?.style.removeProperty('content-visibility');
+  block?.style.setProperty('content-visibility', 'visible');
   let held = true;
   let frames = 0;
   const align = () => {
     if (!held) return;
     box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - y;
-    if (++frames < SETTLE_FRAMES) requestAnimationFrame(align);
-    else done?.();
+    if (++frames < SETTLE_FRAMES) {
+      requestAnimationFrame(align);
+      return;
+    }
+    release();
+    done?.();
   };
   align();
   return () => {
+    if (held) release();
     held = false;
   };
 }
 
-/** What the header of a change covers while it stays in view, and a little more. */
-const UNDER_HEADER = 40;
+/** A line of code, in whichever of the two ways it is drawn. */
+const LINE = '[data-line-index], [data-n]';
+/** How far down to look for one: past a "88 unchanged lines", or a change that has none. */
+const LOOK_WITHIN = 160;
+
+/**
+ * The line being read, which is the first one clear of a header that stays in
+ * view (`data-stays`), and how far down it is. A tall one may have started under
+ * that header, and is said to be at its foot: shorter, it would be gone.
+ */
+function lineAtTop(box: HTMLElement): { line: Element; y: number } | null {
+  const { left, top } = box.getBoundingClientRect();
+  const at = (y: number) => document.elementFromPoint(left + 24, top + y);
+  const header = at(2)?.closest('[data-stays]');
+  const clear = header ? header.getBoundingClientRect().bottom - top : 0;
+  for (let y = clear + 2; y < clear + LOOK_WITHIN; y += 9) {
+    const line = at(y)?.closest(LINE);
+    if (line && box.contains(line)) return { line, y: Math.max(line.getBoundingClientRect().top - top, clear) };
+  }
+  return null;
+}
 
 /**
  * Lines that wrap are taller, all of them above included, so the same scroll is
- * another place entirely. What is held is the line being read, the first one clear
- * of the header that stays in view — and it is kept clear of it: a tall one may
- * have started under there, and unwrapped it would be gone.
+ * another place entirely. What is held is the line being read.
  */
 function holdingLine(box: HTMLElement | null, change: () => void): void {
-  const rect = box?.getBoundingClientRect();
-  const line = rect
-    ? document.elementFromPoint(rect.left + 24, rect.top + UNDER_HEADER + 8)?.closest('[data-line-index], [data-n], [data-file-change]')
-    : null;
-  if (!box || !rect || !line) {
+  const at = box && lineAtTop(box);
+  if (!at) {
     change();
     return;
   }
-  const y = Math.max(line.getBoundingClientRect().top - rect.top, UNDER_HEADER);
   flushSync(change);
-  holdAt(box, line, y);
+  holdAt(box, at.line, at.y);
 }
 
 export function WrapButton({
@@ -167,10 +194,14 @@ export function WrapButton({
   );
 }
 
-/** Where a reader is in a run of things, and how far into that one. */
+/**
+ * Where a reader is in a run of things: which one, and the line of it at the top.
+ * A line and not a distance, because by the time they come back the column may
+ * be another width, or no longer wrap, and every height in it with that.
+ */
 export interface StopPlace {
   index: number;
-  offset: number;
+  line: { selector: string; y: number } | null;
 }
 
 /**
@@ -186,20 +217,21 @@ export function useStops(
   selector: string,
   count: number,
   from: StopPlace | null = null,
-): { at: number; go: (index: number, offset?: number) => void; place: () => StopPlace } {
+): { at: number; go: (index: number, line?: StopPlace['line']) => void; place: () => StopPlace } {
   const [at, setAt] = useState(from?.index ?? 0);
   /** Lets go of the jump that is still settling, if there is one. */
   const jumping = useRef<(() => void) | null>(null);
   const stops = useCallback(() => [...(scroller.current?.querySelectorAll<HTMLElement>(selector) ?? [])], [scroller, selector]);
 
   const go = useCallback(
-    (index: number, offset = 0) => {
+    (index: number, line: StopPlace['line'] = null) => {
       const box = scroller.current;
       const stop = stops()[index];
       if (!box || !stop) return;
       setAt(index);
       jumping.current?.();
-      jumping.current = holdAt(box, stop, -offset, () => {
+      const target = line && stop.querySelector(line.selector);
+      jumping.current = holdAt(box, target ?? stop, target ? line.y : 0, () => {
         jumping.current = null;
       });
     },
@@ -234,14 +266,18 @@ export function useStops(
   }, [scroller, stops, count]);
 
   useEffect(() => {
-    if (from) go(from.index, from.offset);
+    if (from) go(from.index, from.line);
   }, []);
 
   const place = useCallback((): StopPlace => {
     const box = scroller.current;
-    const stop = stops()[at];
-    if (!box || !stop) return { index: at, offset: 0 };
-    return { index: at, offset: box.getBoundingClientRect().top - stop.getBoundingClientRect().top };
+    const top = box && lineAtTop(box);
+    if (!top || !(top.line instanceof HTMLElement) || !stops()[at]?.contains(top.line)) return { index: at, line: null };
+    const { hunkIndex, lineIndex } = top.line.dataset;
+    return {
+      index: at,
+      line: { selector: `[data-hunk-index="${String(hunkIndex)}"][data-line-index="${String(lineIndex)}"]`, y: top.y },
+    };
   }, [at, scroller, stops]);
 
   return { at, go, place };
