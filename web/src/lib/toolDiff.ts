@@ -111,9 +111,17 @@ export function withCreatedFile(diff: ToolDiff, input: unknown): ToolDiff {
  * Every recorded diff of a session, by the call that made it. The Changed
  * panel's entries name their call rather than carry a copy of its hunks, and
  * this is where they are looked up.
+ *
+ * Kept per parse: the panel and the column both read it, and the column mounts
+ * again for every file somebody walks to.
  */
+const byParse = new WeakMap<Turn[], Map<string, ToolDiff>>();
+
 export function diffsByCall(turns: Turn[]): Map<string, ToolDiff> {
+  const kept = byParse.get(turns);
+  if (kept) return kept;
   const out = new Map<string, ToolDiff>();
+  byParse.set(turns, out);
   for (const turn of turns) {
     for (const item of turn.items) {
       for (const b of item.blocks) {

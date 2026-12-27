@@ -5,7 +5,12 @@ import { api } from '../../api/client.ts';
 import { newId } from '../../lib/ids.ts';
 import { revisionKeyOf } from '../../lib/revision.ts';
 import { lineOfRow, locateSelection, rawHunkText } from '../../lib/revisionDiff.ts';
-import { diffLineKey, FileDiffBody } from '../git/DiffView.tsx';
+import { placeOf } from '../../lib/filePlaces.ts';
+import { useWrapLines } from '../../lib/wrapLines.ts';
+import { diffLineKey } from '../git/diffParts.tsx';
+import { FileDiffBody } from '../git/DiffView.tsx';
+import { ColumnBar, ColumnHeader, StepNav, useStops, WrapButton } from './columnParts.tsx';
+import { Tally } from './fileRows.tsx';
 import { SelectionCommentLayer } from './SelectionCommentLayer.tsx';
 
 /** One empty set for every file with no remarks — a fresh one would repaint every row. */
@@ -45,6 +50,8 @@ export function RevisionDiffColumn({
 }) {
   const queryClient = useQueryClient();
   const box = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const [wrap, toggleWrap] = useWrapLines();
   const [error, setError] = useState<string | null>(null);
 
   const diff = useQuery({
@@ -60,6 +67,7 @@ export function RevisionDiffColumn({
   });
 
   const file = diff.data?.files.find((f) => f.path === path) ?? null;
+  const stops = useStops(scroller, '[data-hunk-start]', file?.hunks.length ?? 0);
   const current = diff.data?.currentBranch ?? null;
   const comparisonKey = current && base ? revisionKeyOf(current, base) : null;
   const comments = useMemo<RevisionCommentRecord[]>(
@@ -108,27 +116,23 @@ export function RevisionDiffColumn({
 
   return (
     <>
-      <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-4 py-2">
-        <span className="min-w-0 shrink truncate rounded bg-sky-500/15 px-1.5 py-0.5 text-xs font-semibold text-sky-300">
-          ± {path.split('/').pop()}
-        </span>
-        <span className="min-w-0 flex-1 truncate font-mono text-xs text-[var(--text-dim)]" title={path}>
-          {path}
-        </span>
-        {current && base && (
-          <span className="shrink-0 truncate font-mono text-[11px] text-[var(--text-dim)]">
-            {current} ← {base}
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={onClose}
-          className="shrink-0 cursor-pointer rounded px-2 py-0.5 text-[var(--text-dim)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
-          title="Close (Esc)"
-        >
-          ✕
-        </button>
-      </div>
+      <ColumnHeader
+        place={placeOf(path, '')}
+        title={path}
+        right={file && <Tally tally={{ additions: file.additions, deletions: file.deletions, counted: !file.binary }} />}
+        onClose={onClose}
+      />
+      {file && (
+        <ColumnBar>
+          <StepNav at={stops.at} count={file.hunks.length} what="change" onGo={(index) => stops.go(index)} />
+          {current && base && (
+            <span className="min-w-0 truncate font-mono" title={`${current} against ${base}`}>
+              {current} ← {base}
+            </span>
+          )}
+          <WrapButton wrap={wrap} onToggle={toggleWrap} scroller={scroller} />
+        </ColumnBar>
+      )}
 
       {comments.length > 0 && (
         <div className="shrink-0 border-b border-[var(--border)] px-4 py-1 text-[11px] text-amber-300/80">
@@ -141,7 +145,11 @@ export function RevisionDiffColumn({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto p-2">
+      <div
+        ref={scroller}
+        data-column-scroller
+        className={`min-h-0 flex-1 [container-type:inline-size] ${wrap ? 'overflow-x-hidden overflow-y-auto' : 'overflow-auto'}`}
+      >
         {!base ? (
           <p className="px-2 py-2 text-[11px] text-[var(--text-dim)]">Choose a branch to compare against.</p>
         ) : diff.isPending ? (
@@ -155,41 +163,45 @@ export function RevisionDiffColumn({
             <span className="font-mono">{path}</span> is not in this comparison any more.
           </p>
         ) : (
-          <SelectionCommentLayer
-            boxRef={box}
-            placeholder="What should change here?"
-            // Asked before the button appears, so a selection that cannot be
-            // quoted as one fragment — across two hunks, or in the sentence
-            // that stands in for a binary file — never gets as far as somebody
-            // typing a note into it and losing it.
-            canComment={(range) => locateSelection(range)?.path === path}
-            onAdd={({ range, quote, text }) => {
-              const at = locateSelection(range);
-              // The belt to that braces, and unreachable through the button.
-              if (!at || at.path !== path || !comparisonKey || !current || !base) return;
-              const hunk = file.hunks[at.hunkIndex];
-              if (!hunk) return;
-              const start = lineOfRow(hunk.lines[at.startRow]);
-              const end = lineOfRow(hunk.lines[at.endRow]);
-              write.mutate({
-                id: newId(),
-                currentBranch: current,
-                baseBranch: base,
-                path,
-                quote,
-                diffText: rawHunkText(hunk),
-                line: start.line,
-                // Only where both ends are the same side of the diff: a run
-                // that starts on a removal and ends on an addition has two
-                // numbering systems in it, and one of them would be a lie.
-                endLine: end.side === start.side ? end.line : start.line,
-                side: start.side,
-                text,
-              });
-            }}
-          >
-            <FileDiffBody file={file} marked={marked} />
-          </SelectionCommentLayer>
+          // As wide as what is in it: the button is kept inside this box, and the
+          // code being commented on may be far to the right.
+          <div className={wrap ? undefined : 'w-max min-w-full'}>
+            <SelectionCommentLayer
+              boxRef={box}
+              placeholder="What should change here?"
+              // Asked before the button appears, so a selection that cannot be
+              // quoted as one fragment — across two hunks, or in the sentence
+              // that stands in for a binary file — never gets as far as somebody
+              // typing a note into it and losing it.
+              canComment={(range) => locateSelection(range)?.path === path}
+              onAdd={({ range, quote, text }) => {
+                const at = locateSelection(range);
+                // The belt to that braces, and unreachable through the button.
+                if (!at || at.path !== path || !comparisonKey || !current || !base) return;
+                const hunk = file.hunks[at.hunkIndex];
+                if (!hunk) return;
+                const start = lineOfRow(hunk.lines[at.startRow]);
+                const end = lineOfRow(hunk.lines[at.endRow]);
+                write.mutate({
+                  id: newId(),
+                  currentBranch: current,
+                  baseBranch: base,
+                  path,
+                  quote,
+                  diffText: rawHunkText(hunk),
+                  line: start.line,
+                  // Only where both ends are the same side of the diff: a run
+                  // that starts on a removal and ends on an addition has two
+                  // numbering systems in it, and one of them would be a lie.
+                  endLine: end.side === start.side ? end.line : start.line,
+                  side: start.side,
+                  text,
+                });
+              }}
+            >
+              <FileDiffBody file={file} marked={marked} reading={{ wrap }} />
+            </SelectionCommentLayer>
+          </div>
         )}
       </div>
     </>

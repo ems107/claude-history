@@ -1,7 +1,19 @@
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { type FileRef, parseFileRef } from '../../lib/fileRefs.ts';
 import { hasSelection } from '../../lib/selection.ts';
 import { type FileRefContextValue, useFileRefs } from './FileRefContext.ts';
+
+/**
+ * Whether a click on a link is ours to answer with a panel.
+ *
+ * A modified one belongs to the browser: new tab, new window, save. And a drag
+ * that ended on the link was a copy, not a click — prose is where people drag
+ * most.
+ */
+export function opensHere(e: MouseEvent): boolean {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return false;
+  return !hasSelection();
+}
 
 /**
  * The click that opens the file panel instead of navigating.
@@ -15,29 +27,29 @@ export function FileLink({
   fileRef,
   className,
   title,
+  current = false,
   children,
 }: {
   ctx: FileRefContextValue;
   fileRef: FileRef;
   className: string;
   title: string;
+  /** It is the file on screen: a list says which of its rows is open. */
+  current?: boolean;
   children: ReactNode;
 }) {
   return (
     <a
       href={ctx.hrefFor(fileRef)}
       data-file-ref={fileRef.path}
+      aria-current={current || undefined}
       title={title}
       // Underline and colour only: a `filter` anywhere above a message would
       // make the bubble the containing block for the fixed cost and context
       // popovers inside it.
       className={className}
       onClick={(e) => {
-        // A modified click belongs to the browser: new tab, new window, save.
-        if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-        // A drag that ended on the link was a copy, not a click — and prose is
-        // where people drag most.
-        if (hasSelection()) return;
+        if (!opensHere(e)) return;
         e.preventDefault();
         ctx.openFile(fileRef);
       }}

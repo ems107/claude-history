@@ -158,11 +158,8 @@ export function CommandLogRow({ entry }: { entry: GitCommandLogEntry }) {
         <div className="space-y-1.5 px-2 pb-2 pl-[6.5rem] text-[11px] select-text max-md:pl-2 max-md:text-xs">
           <p className="text-[var(--text-dim)]">
             <span className="mr-1 opacity-70">in</span>
-            {/* Wrapped, not truncated. This is the panel you opened BECAUSE you
-                wanted the whole of it, and `truncate-start` cannot help here
-                anyway: its `unicode-bidi: plaintext` takes the direction from
-                the first strong character, so a path beginning `C:` lays out
-                left to right and loses its end rather than its front. */}
+            {/* Wrapped, not truncated: this is the panel you opened BECAUSE you
+                wanted the whole of it. */}
             <span className="block font-mono break-all text-[var(--text)]/80">{entry.cwd}</span>
             {entry.timedOut && <span className="text-red-400">timed out and was stopped</span>}
             {entry.aborted && <span className="text-amber-400">cancelled</span>}

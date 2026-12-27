@@ -513,7 +513,7 @@ export function useIsTyping(): boolean {
  * Module scope rather than a context: there is one history object, so there is
  * one stack, and a provider would only be a way of accidentally having two.
  */
-const sheetStack: Array<{ key: string; dismiss: () => void; rearm: () => void }> = [];
+const sheetStack: Array<{ key: string; dismiss: () => void; rearm: () => void; owe: () => void }> = [];
 
 /**
  * Are we inside the task of a user gesture right now?
@@ -620,6 +620,26 @@ function popTopSheet() {
   if (selfPops > 0) selfPops--;
   else sheetStack.pop()?.dismiss();
   spendOrphans();
+  payOwed();
+}
+
+/**
+ * Markers a tap has already paid for, that could not be pushed there and then:
+ * a pop of ours was still on its way, and a push would have landed in the middle
+ * of it. Pushed when it lands, if the tap still counts by then; if not, each
+ * layer is waiting for the next one anyway.
+ *
+ * Nor while a page is waiting to be replaced (`replaceUnderSheets`): it tells
+ * that it has landed by not standing on a marker, and one pushed first would
+ * leave it waiting for the next Back.
+ */
+const owed = new Set<() => void>();
+let replacing = 0;
+function payOwed() {
+  if (selfPops > 0 || replacing > 0) return;
+  const pushes = [...owed];
+  owed.clear();
+  if (gestureDepth > 0) for (const push of pushes) push();
 }
 
 /**
@@ -629,8 +649,11 @@ function popTopSheet() {
  * its marker: the page underneath would survive, and Back would go to it. So the
  * markers come off first, and the replace waits for that to land. A layer of the
  * app's own outlives the page, and gets another marker on the next gesture.
+ *
+ * `staying`: the page is the same one after it, and so are the layers, so they
+ * get their markers back from the tap that asked for this.
  */
-export function replaceUnderSheets(replace: () => void): void {
+export function replaceUnderSheets(replace: () => void, staying = false): void {
   const layers = sheetStack.splice(0);
   if (layers.length === 0) {
     replace();
@@ -638,19 +661,60 @@ export function replaceUnderSheets(replace: () => void): void {
   }
   for (const layer of layers) layer.rearm();
   selfPops++;
+  replacing++;
   window.addEventListener('popstate', function landed() {
     // Still on a marker: an orphan, being spent.
-    if ((window.history.state as { chSheet?: string } | null)?.chSheet) return;
+    if (onMarker()) return;
     window.removeEventListener('popstate', landed);
+    replacing--;
     replace();
+    if (staying) for (const layer of layers) layer.owe();
+    payOwed();
   });
   window.history.go(-layers.length);
 }
 
-export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo = false): void {
+/**
+ * A layer whose openness is in the URL, and which PUSHED the entry it is on.
+ *
+ * It needs no marker: Back pops that entry and the router closes the layer. But
+ * it does have to be counted, because every press of Back closes the top of the
+ * stack — and with this one missing from it, the press that took a file away
+ * took the panel under it as well.
+ */
+export function useRouteLayer(active: boolean): void {
+  // At every width: the entry is in the history of a phone turned on its side
+  // too, and there it is a terminal's layer that would be taken for the top.
+  useLayoutEffect(() => {
+    if (!active) return;
+    const entry = { key: '', dismiss: () => {}, rearm: () => {}, owe: () => {} };
+    sheetStack.push(entry);
+    return () => {
+      const at = sheetStack.indexOf(entry);
+      if (at !== -1) sheetStack.splice(at, 1);
+    };
+  }, [active]);
+}
+
+/** Whether the entry we are standing on is some layer's marker. */
+export function onMarker(): boolean {
+  return !!(window.history.state as { chSheet?: string } | null)?.chSheet;
+}
+
+/**
+ * `covered`: something this layer is UNDER is up, and it is not a layer of this
+ * hook's. A marker that has not been pushed yet waits until it is gone. Pushed
+ * over what covers it, Back would close the layer nobody can see and leave the
+ * one they are looking at — and a waiting marker is pushed by the next tap,
+ * which is very likely the one on the cover's own ✕.
+ */
+export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo = false, covered = false): void {
   const hasBack = useIsMobile() || wideToo;
   const latest = useRef(onDismiss);
   latest.current = onDismiss;
+  const under = useRef(covered);
+  under.current = covered;
+  const uncovered = useRef(() => {});
   // **A LAYOUT effect, and that is not a detail.** Chrome on Android skips
   // history entries a page pushed without a user gesture — its defence against
   // back-button traps — and a passive `useEffect` runs in a later task, by
@@ -671,6 +735,7 @@ export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo =
       rearm: () => {
         pushed = false;
         onGesture = () => {
+          if (under.current) return;
           stopWaiting();
           setTimeout(() => {
             if (!closed) push();
@@ -678,6 +743,7 @@ export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo =
         };
         waitForGesture();
       },
+      owe: () => owed.add(pushOwed),
     };
     let pushed = false;
     let closed = false;
@@ -691,13 +757,19 @@ export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo =
       stopWaiting();
     };
 
+    const pushOwed = () => {
+      if (!closed && !under.current) push();
+    };
+
     // **Some layers do not open on a tap**, and those are the ones that made
     // this necessary: the embedded terminal fills the window when its `start`
     // request comes back, seconds after the button was pressed. A marker pushed
     // there is pushed outside any gesture's dispatch, and Chrome skips it — so
     // it waits for a gesture it can ride instead, which in practice is the
     // first tap into the terminal. That is what somebody does with a terminal.
-    let onGesture = () => push();
+    let onGesture = () => {
+      if (!under.current) push();
+    };
     const stopWaiting = () => {
       document.removeEventListener('click', onGesture, true);
       document.removeEventListener('keyup', onGesture, true);
@@ -706,11 +778,18 @@ export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo =
       document.addEventListener('click', onGesture, true);
       document.addEventListener('keyup', onGesture, true);
     };
-    if (gestureDepth > 0) push();
+    if (gestureDepth > 0 && !under.current) push();
     else waitForGesture();
+    // The tap that took the cover away counts for this one.
+    uncovered.current = () => {
+      entry.owe();
+      payOwed();
+    };
 
     return () => {
       closed = true;
+      owed.delete(pushOwed);
+      uncovered.current = () => {};
       stopWaiting();
       if (!pushed) return;
       const at = sheetStack.indexOf(entry);
@@ -731,4 +810,7 @@ export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo =
       setTimeout(spendOrphans, 0);
     };
   }, [hasBack, active]);
+  useLayoutEffect(() => {
+    if (!covered) uncovered.current();
+  }, [covered]);
 }

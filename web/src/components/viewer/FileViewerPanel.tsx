@@ -1,26 +1,24 @@
 import type { FileCommentRecord } from '@claude-history/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import hljs from 'highlight.js/lib/common';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api/client.ts';
 import { useFileRead } from '../../api/useFileRead.ts';
 import { useHideLocalOnly, useLocalOnly } from '../../api/useLocal.ts';
 import { offsetsOf } from '../../lib/anchors.ts';
 import { lineAt, resolveFileAnchor } from '../../lib/fileAnchors.ts';
+import { type ChangeSpot, locateSpot } from '../../lib/changeSpot.ts';
+import { codeRows, escapeHtml, splitMarkup } from '../../lib/codeRows.ts';
+import { placeOf } from '../../lib/filePlaces.ts';
 import { type FileRef, isImagePath, languageForPath, refBasename, relativeToProject } from '../../lib/fileRefs.ts';
 import { formatBytes, formatDateTime } from '../../lib/format.ts';
 import { copyPlain } from '../../lib/clipboard.ts';
 import { newId } from '../../lib/ids.ts';
+import { useWrapLines } from '../../lib/wrapLines.ts';
+import { ColumnBar, ColumnHeader, FileTabs, holdAt, WrapButton } from './columnParts.tsx';
 import { SelectionCommentLayer, useCommentHighlights } from './SelectionCommentLayer.tsx';
 import { ZoomableImage } from './ZoomableImage.tsx';
 
-/**
- * One constant for the gutter rows, the code and the target stripe. The three
- * are separate elements lined up by arithmetic alone, so the moment two of them
- * disagree the numbers point at the wrong lines — which is worse than no
- * numbers at all.
- */
-const LINE_H = 18;
 /** Past this, colouring costs more than it gives, and the file is usually cut anyway. */
 const HIGHLIGHT_MAX_BYTES = 200_000;
 const HIGHLIGHT_MAX_LINES = 5_000;
@@ -62,12 +60,18 @@ export function FileViewerPanel({
   sessionId,
   projectPath,
   fileRef,
+  spot = null,
+  changes = null,
   onClose,
 }: {
   sessionId: string;
   /** The launch cwd a relative reference was resolved against, for the not-found case. */
   projectPath: string;
   fileRef: FileRef;
+  /** The change the reader came from, to be found in the file as it is now. */
+  spot?: ChangeSpot | null;
+  /** What the session changed in this file, where it changed it: the other tab. */
+  changes?: { count: number; onShow: () => void } | null;
   onClose: () => void;
 }) {
   // The PATH, never the formatted reference: the line number is the viewer's
@@ -79,6 +83,7 @@ export function FileViewerPanel({
   const data = query.data;
 
   const scroller = useRef<HTMLDivElement | null>(null);
+  const [wrap, toggleWrap] = useWrapLines();
   const [copied, setCopied] = useState<{ which: CopyKind; ok: boolean } | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const [openError, setOpenError] = useState('');
@@ -100,27 +105,47 @@ export function FileViewerPanel({
   const isPicture = !!data?.exists && !data.isDirectory && isImagePath(data.path);
   const showAsImage = isPicture && !data.error && data.sizeBytes > 0 && !imageFailed;
 
-  const lines = useMemo(() => (data?.text ? data.text.split('\n') : []), [data?.text]);
+  /**
+   * The text as the page will hold it: markup is parsed with every CRLF made one
+   * newline, so a line counted in the file's own text would be further out with
+   * every line before it.
+   */
+  const text = useMemo(() => data?.text?.replaceAll('\r\n', '\n') ?? '', [data?.text]);
+  const lines = useMemo(() => (text ? text.split('\n') : []), [text]);
   const language = useMemo(() => (data ? languageForPath(data.path) : null), [data]);
   const highlightSkipped =
     !!data?.text && (data.text.length > HIGHLIGHT_MAX_BYTES || lines.length > HIGHLIGHT_MAX_LINES);
   /**
-   * The whole text at once, never line by line: a hljs span crosses newlines
-   * (block comments, template literals), so splitting the markup produces
-   * unbalanced HTML. The gutter is a separate column for exactly that reason.
+   * The whole text at once and cut into lines afterwards (`splitMarkup`): a token
+   * can run over several of them, and a line highlighted on its own does not know
+   * it is inside a comment.
    */
   const html = useMemo(() => {
-    if (!data?.text || !language || highlightSkipped) return null;
+    if (!text || !language || highlightSkipped) return null;
     try {
-      return hljs.highlight(data.text, { language }).value;
+      return hljs.highlight(text, { language }).value;
     } catch {
       // An unregistered language in the common bundle: plain text is fine.
       return null;
     }
-  }, [data?.text, language, highlightSkipped]);
+  }, [text, language, highlightSkipped]);
 
-  const target = data?.text && fileRef.line && fileRef.line <= lines.length ? fileRef.line : null;
-  const targetEnd = target ? Math.min(fileRef.endLine ?? target, lines.length) : null;
+  /** A line that was asked for by number, or else the change the reader came from. */
+  const found = useMemo(
+    () => (text && spot && !fileRef.line ? locateSpot(text, spot) : null),
+    [text, spot, fileRef.line],
+  );
+  const target =
+    data?.text && fileRef.line && fileRef.line <= lines.length ? fileRef.line : found?.exact ? found.line : null;
+  const targetEnd = target ? Math.min(fileRef.endLine ?? found?.endLine ?? target, lines.length) : null;
+  const goTo = target ?? found?.line ?? null;
+  const rows = useMemo(
+    // The object and not only the string: React puts the markup in again whenever
+    // it is handed another one, and every node goes with it — what was selected,
+    // and the ranges the remarks are painted on.
+    () => ({ __html: text ? codeRows(html ? splitMarkup(html) : lines.map(escapeHtml), target, targetEnd) : '' }),
+    [text, lines, html, target, targetEnd],
+  );
 
   /**
    * Remarks, and the half of the feature that lives here: this panel ADDS one
@@ -167,21 +192,25 @@ export function FileViewerPanel({
     // Nothing here is "the one being read": the list those are picked from is
     // in the panel, on the other side of the session.
     current: null,
-    content: data?.text,
+    // The nodes the ranges are in, which are made again whenever this changes.
+    content: rows,
     name: HIGHLIGHT_NAME,
     currentName: CURRENT_NAME,
     resolve: resolveFileAnchor,
   });
 
+  const isText = !!data?.text && !isPicture;
   useEffect(() => setImageFailed(false), [refPath, data?.modifiedAt]);
 
-  // After the body is in the DOM, and again if the file is reloaded. The fixed
-  // line height is what makes this arithmetic rather than a ref per line.
+  // After the body is in the DOM, and again if the file is reloaded. Asked of the
+  // row and not worked out: a wrapped line above it may be any height. A third of
+  // the way down, so there is some of what is before it and more of what follows.
   useEffect(() => {
     const el = scroller.current;
-    if (!el || target === null) return;
-    el.scrollTop = Math.max(0, (target - 1) * LINE_H - el.clientHeight / 2 + LINE_H / 2);
-  }, [target, html, data?.text]);
+    const row = goTo === null ? null : el?.querySelector(`[data-n="${String(goTo)}"]`);
+    if (!el || !row) return;
+    return holdAt(el, row, el.clientHeight / 3);
+  }, [goTo, rows]);
 
   // Handing a file to the shell only means something where the shell is. The
   // panel itself works from anywhere — the server reads the bytes and sends
@@ -254,49 +283,33 @@ export function FileViewerPanel({
     // often clicked from inside a subagent report, and the report has to stay
     // readable while the file it named is read.
     <>
-      {/* Everything here truncates except the two buttons, which is what makes
-          the row survive the narrowest the column can be dragged to. `shrink-0`
-          on the name and the size read fine at 832 px of overlay and pushed the
-          ✕ past the window's edge the moment this became a column somebody can
-          squeeze — a button 12 px off the screen, and a horizontal scrollbar
-          under the whole app to reach it. */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-4 py-2">
-        <span className="min-w-0 shrink truncate rounded bg-amber-500/15 px-1.5 py-0.5 text-xs font-semibold text-amber-300">
-          {isImagePath(fileRef.path) ? '🖼' : '📄'} {refBasename(fileRef.path)}
-          {fileRef.line ? `:${fileRef.line}` : ''}
-        </span>
-        <span
-          className="min-w-0 flex-1 truncate font-mono text-xs text-[var(--text-dim)]"
-          title={data?.path ?? fileRef.path}
-        >
-          {data?.path ?? fileRef.path}
-        </span>
-        {data?.exists && (
-          <span className="min-w-0 shrink truncate text-[11px] text-[var(--text-dim)]">
-            {formatBytes(data.sizeBytes)}
-            {data.modifiedAt ? ` · ${formatDateTime(data.modifiedAt)}` : ''}
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={() => void query.refetch()}
-          className={btn}
-          title="Read the file again"
-          disabled={query.isFetching}
-        >
-          ↻
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="shrink-0 cursor-pointer rounded px-2 py-0.5 text-[var(--text-dim)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
-          title="Close (Esc)"
-        >
-          ✕
-        </button>
-      </div>
+      <ColumnHeader
+        place={placeOf(data?.path ?? fileRef.path, projectPath)}
+        title={data?.path ?? fileRef.path}
+        marks={!!fileRef.line && <span className="shrink-0 text-xs text-amber-300">:{fileRef.line}</span>}
+        facts={data?.exists ? [formatBytes(data.sizeBytes), data.modifiedAt && formatDateTime(data.modifiedAt)] : []}
+        right={
+          <button
+            type="button"
+            onClick={() => void query.refetch()}
+            className={`${btn} max-md:size-10`}
+            title="Read the file again"
+            aria-label="Read the file again"
+            disabled={query.isFetching}
+          >
+            ↻
+          </button>
+        }
+        onClose={onClose}
+      />
+      {changes && (
+        <ColumnBar>
+          <FileTabs view="file" changes={changes.count} onShow={changes.onShow} />
+          {isText && <WrapButton wrap={wrap} onToggle={toggleWrap} scroller={scroller} />}
+        </ColumnBar>
+      )}
 
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border)] px-4 py-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border)] px-4 py-1.5 max-md:px-3">
         {hideLocal ? null : data?.isDirectory ? (
           <button
             type="button"
@@ -371,6 +384,7 @@ export function FileViewerPanel({
             {unanchored.length > 0 ? ` · ${unanchored.length} no longer in this file` : ''}
           </span>
         )}
+        {!changes && isText && <WrapButton wrap={wrap} onToggle={toggleWrap} scroller={scroller} />}
       </div>
 
       {data?.truncated && (
@@ -452,53 +466,22 @@ export function FileViewerPanel({
           <div
             ref={scroller}
             data-code-scroller
-            className="absolute inset-0 overflow-auto bg-black/40 font-mono text-xs"
+            className={`absolute inset-0 bg-black/40 font-mono text-xs [container-type:inline-size] ${wrap ? 'overflow-x-hidden overflow-y-auto' : 'overflow-auto'}`}
           >
-            {/* min-w-max so the row grows to the longest line: otherwise the stripe
-                would stop at the viewport edge instead of running the whole line. */}
-            <div className="flex min-w-max">
-              <div
-                aria-hidden
-                className="sticky left-0 z-10 shrink-0 border-r border-[var(--border)] bg-[var(--bg-raised)] px-2 text-right text-[var(--text-dim)] select-none"
-              >
-                {lines.map((_, i) => (
-                  <div
-                    // The line number IS the identity here, and the list only
-                    // changes when the whole file does.
-                    key={i}
-                    style={{ height: LINE_H, lineHeight: `${LINE_H}px` }}
-                    className={target !== null && i + 1 >= target && i + 1 <= (targetEnd ?? target) ? 'text-amber-300' : undefined}
-                  >
-                    {i + 1}
-                  </div>
-                ))}
-              </div>
-              {/* `min-w-max` and not `flex-1` alone: with a zero basis the box
-                  collapses to nothing while the <pre> paints past it, and the
-                  stripe — which spans this box — became a sliver at the gutter. */}
-              <div className="relative min-w-max flex-1">
-                {target !== null && (
-                  <div
-                    className="pointer-events-none absolute inset-x-0 bg-amber-400/10 ring-1 ring-amber-400/30 ring-inset"
-                    style={{ top: (target - 1) * LINE_H, height: LINE_H * ((targetEnd ?? target) - target + 1) }}
-                  />
-                )}
-                {/* The code, and only the code, is what a remark can be made
-                    about: the layer's box is what offsets are counted in, and
-                    the gutter beside it — a SIBLING, deliberately — would put
-                    every one of them out by however many digits precede it.
-                    The stripe stays outside too, though it carries no text; it
-                    is positioned against the box above, which is unchanged. */}
+            {/* As wide as the longest line, so a row's band reaches the end of it. */}
+            <div className={wrap ? undefined : 'w-max min-w-full'}>
+                {/* The code, and only the code, is what a remark can be made about:
+                    the layer's box is what offsets are counted in, and the numbers
+                    are not in its text (`.code-rows`). */}
                 <SelectionCommentLayer
                   boxRef={codeBox}
                   placeholder="What should change here?"
-                  onAdd={({ range, root, quote, text }) => {
-                    const text_ = data.text;
-                    if (!relPath || !text_) return;
+                  onAdd={({ range, root, quote, text: said }) => {
+                    if (!relPath || !text) return;
                     const off = offsetsOf(root, range);
                     const start = off?.start ?? -1;
                     const end = off?.end ?? -1;
-                    const line = start >= 0 ? lineAt(text_, start) : 1;
+                    const line = start >= 0 ? lineAt(text, start) : 1;
                     write.mutate({
                       id: newId(),
                       path: relPath,
@@ -507,43 +490,27 @@ export function FileViewerPanel({
                       // The last character INSIDE the selection, not the one
                       // after it: a drag that ends on a line break would
                       // otherwise claim the line below, which it never touched.
-                      endLine: end > start ? lineAt(text_, end - 1) : line,
-                      text,
+                      endLine: end > start ? lineAt(text, end - 1) : line,
+                      text: said,
                       start,
                       end,
                     });
                   }}
                 >
-                  {/* whitespace-pre, never pre-wrap: one wrapped line puts the gutter
-                      and the stripe out of step with every line below it. */}
-                  <pre
-                    className="relative m-0 bg-transparent p-0 pl-3 whitespace-pre"
-                    style={{ lineHeight: `${LINE_H}px` }}
-                  >
-                    {html ? (
-                      // Markup produced by hljs from text we read, not from
-                      // anything a transcript wrote — hljs escapes its input.
-                      //
-                      // These are STYLES and not classes because `github-dark.css`
-                      // loads after Tailwind and `.hljs` wins every tie. Its
-                      // background covered the target stripe; its `padding: 1em`
-                      // then pushed the text 12 px below its own line number and
-                      // the stripe, so the highlight sat two thirds of a line off —
-                      // and only in files that got highlighted at all, which is
-                      // what made it look intermittent. Its `overflow-x: auto`
-                      // would make this a second scroll container inside the one
-                      // that already scrolls.
-                      <code
-                        className="hljs"
-                        style={{ background: 'transparent', padding: 0, overflow: 'visible' }}
-                        dangerouslySetInnerHTML={{ __html: html }}
-                      />
-                    ) : (
-                      <code className="bg-transparent p-0">{data.text}</code>
-                    )}
-                  </pre>
+                  {/* Markup made from text we read, not from anything a transcript
+                      wrote: hljs escapes its input, and what it did not colour is
+                      escaped here.
+
+                      The background is a STYLE because `github-dark.css` loads after
+                      Tailwind and wins every tie, and an opaque one would cover the
+                      band on the lines a link meant. */}
+                  <div
+                    className="code-rows hljs"
+                    data-wrap={wrap || undefined}
+                    style={{ background: 'transparent', '--digits': String(lines.length).length } as CSSProperties}
+                    dangerouslySetInnerHTML={rows}
+                  />
                 </SelectionCommentLayer>
-              </div>
             </div>
           </div>
           {/* The pair that copies the text lives OUTSIDE the scroller. Inside it,
@@ -586,7 +553,7 @@ export function FileViewerPanel({
                 type="button"
                 onClick={() => flashCopy('range', lines.slice(target - 1, targetEnd ?? target).join('\n'))}
                 className={overlayBtn}
-                title="Copy just the lines this link pointed at — the ones under the amber band"
+                title="Copy just the marked lines"
               >
                 {copyLabel(
                   'range',

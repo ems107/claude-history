@@ -1,227 +1,203 @@
 import type { FileStatEntry } from '@claude-history/shared';
 import { useQuery } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
 import { api } from '../../api/client.ts';
-import { normalisePath, parseFileRef } from '../../lib/fileRefs.ts';
-import { folderTail, formatBytes, formatDateTime } from '../../lib/format.ts';
-import { sessionFilePaths, type SessionFileRow, type SessionFiles } from '../../lib/sessionFiles.ts';
+import { type FileRef, normalisePath } from '../../lib/fileRefs.ts';
+import { pathMatches, placeLabel, placeOf } from '../../lib/filePlaces.ts';
+import { formatBytes, formatDateTime, formatDateTimeShort } from '../../lib/format.ts';
+import { useRememberedSet } from '../../lib/remembered.ts';
+import { sessionFilePaths, type SessionFileKind, type SessionFileRow, type SessionFiles } from '../../lib/sessionFiles.ts';
 import { Chip } from './Chip.tsx';
 import { useFileRefs } from './FileRefContext.ts';
-import { FileLink } from './FileRefLink.tsx';
-
-
-/**
- * The jump, disabled but still explaining itself — `SubagentsPanel`'s rule, and
- * for the same reason: a dead button that says nothing is worse than no button.
- */
-function JumpButton({ jump }: { jump: { run: (() => void) | null; why: string; label: string } }) {
-  return (
-    <button
-      type="button"
-      disabled={!jump.run}
-      onClick={jump.run ?? undefined}
-      className={`shrink-0 text-[10px] ${
-        jump.run
-          ? 'cursor-pointer rounded border border-[var(--border)] px-1.5 py-0.5 hover:border-[var(--text-dim)] hover:text-[var(--text)]'
-          : 'cursor-default rounded border border-[var(--border)] px-1.5 py-0.5 opacity-40'
-      }`}
-      title={jump.why}
-    >
-      {jump.label}
-    </button>
-  );
-}
+import { FileRow, JumpButton, ListBar, NoMatch, PanelNote, RowsHeading } from './fileRows.tsx';
 
 /** Later than the row's own clock by more than a rounding error. */
 const REWRITE_SLACK_MS = 2000;
 
 /**
- * What the disk says: one column, one meaning, three answers.
+ * What the disk says about a file, and it is silent about the ordinary answer.
  *
- * The date on disk is deliberately NOT one of them. Drawn raw it sat beside the
- * row's own timestamp as a second unlabelled date, and two dates in a row that
- * mean different things read as neither — so the interesting part of it is
- * computed instead ("this changed after the session recorded it") and the number
- * itself lives on the title, next to the size.
+ * A row says `changed since` or `gone`; one that is still there as
+ * it was sent says nothing, because that is what somebody opening the list
+ * expects. Both halves are in words and in the dim colour rather than as an
+ * amber chip: what a session hands over lives in its temp scratchpad, which
+ * Windows sweeps, so in an old session it is true of every row, and a warning on
+ * every row is a warning about nothing.
  *
  * `changed` is earned two ways because the rows are not all alike: a delivery
  * knows the size it was sent at, and a plan file knows no size at all — but its
  * clock still says whether plan mode has since written over it, which is the one
  * thing worth knowing about a file that holds only the LATEST plan for its slug.
- *
- * `pending` draws a dim ellipsis rather than nothing: the column has to hold its
- * width from the first paint, or every row shifts when the answer lands.
  */
-function DiskState({ row, stat, pending }: { row: SessionFileRow; stat: FileStatEntry | undefined; pending: boolean }) {
-  if (pending) return <span className="shrink-0 text-[10px] text-[var(--text-dim)]/60">…</span>;
-  if (!stat) return null;
+type DiskState = { state: 'unknown' | 'there' | 'changed' | 'gone' | 'unreadable'; detail: string };
+
+function diskState(row: SessionFileRow, stat: FileStatEntry | undefined): DiskState {
+  if (!stat) return { state: 'unknown', detail: '' };
   if (!stat.exists) {
-    return (
-      <Chip
-        tone="warn"
-        title={stat.error ?? `Nothing is at ${stat.path} now. What a session hands over lives in its temp scratchpad, which Windows sweeps, so this is an ordinary end for one — not a failure.`}
-      >
-        {stat.error ? 'unreadable' : 'no longer on disk'}
-      </Chip>
-    );
+    return stat.error
+      ? { state: 'unreadable', detail: stat.error }
+      : { state: 'gone', detail: `Nothing is at ${stat.path} now` };
   }
-  const state = `${formatBytes(stat.sizeBytes)} on disk, modified ${formatDateTime(stat.modifiedAt)}`;
-  const resized = row.sizeBytes !== null && stat.sizeBytes !== row.sizeBytes;
-  const rewritten =
-    !!row.timestamp &&
-    !!stat.modifiedAt &&
-    Date.parse(stat.modifiedAt) - Date.parse(row.timestamp) > REWRITE_SLACK_MS;
-  if (resized || rewritten) {
-    return (
-      <Chip
-        tone="warn"
-        title={
-          resized
-            ? `${state} — it was ${row.sizeBytes === null ? 'unknown' : formatBytes(row.sizeBytes)} when this session handed it over.`
-            : `${state} — after this session recorded it. What is there now is not what this row is about.`
-        }
-      >
-        changed since
-      </Chip>
-    );
+  const now = `${formatBytes(stat.sizeBytes)} on disk, modified ${formatDateTime(stat.modifiedAt)}`;
+  if (row.sizeBytes !== null && stat.sizeBytes !== row.sizeBytes) {
+    return { state: 'changed', detail: `${now} — it was ${formatBytes(row.sizeBytes)} when this session handed it over` };
   }
-  return (
-    <span className="shrink-0 text-[10px] text-[var(--text-dim)]/70" title={state}>
-      on disk
-    </span>
-  );
+  if (
+    row.timestamp &&
+    stat.modifiedAt &&
+    Date.parse(stat.modifiedAt) - Date.parse(row.timestamp) > REWRITE_SLACK_MS
+  ) {
+    return { state: 'changed', detail: `${now} — after this session recorded it` };
+  }
+  return { state: 'there', detail: now };
 }
 
-function FileRow({
-  row,
-  stat,
-  pending,
-  onGoToCall,
-  onGoToMessage,
-}: {
-  row: SessionFileRow;
-  stat: FileStatEntry | undefined;
-  pending: boolean;
+const STATE_WORDS: Record<DiskState['state'], string | null> = {
+  unknown: null,
+  there: null,
+  changed: 'changed since',
+  gone: 'gone',
+  unreadable: 'cannot be read',
+};
+
+/**
+ * Files that left together: one `SendUserFile` can carry six of them under one
+ * caption. The caption, the moment and the way back to the call are the
+ * delivery's and not each file's, so they are said once.
+ */
+function byDelivery(rows: SessionFileRow[]): SessionFileRow[][] {
+  const out: SessionFileRow[][] = [];
+  for (const row of rows) {
+    const last = out.at(-1);
+    if (last && row.toolUseId !== null && last[0].toolUseId === row.toolUseId) last.push(row);
+    else out.push([row]);
+  }
+  return out;
+}
+
+interface Shared {
+  stateOf: (row: SessionFileRow) => DiskState;
+  /** Which folder, for a row standing alone or one whose name another row has too. */
+  folderOf: (row: SessionFileRow, alone: boolean) => string | undefined;
+  openPath: string | null;
   onGoToCall: (toolUseId: string) => void;
   onGoToMessage: (uuid: string) => void;
-}) {
-  const ctx = useFileRefs();
-  const ref = ctx ? parseFileRef(row.path) : null;
-  const sent = [row.mediaType, row.sizeBytes === null ? null : formatBytes(row.sizeBytes)]
-    .filter((d): d is string => !!d)
-    .join(' · ');
-  // The call when this transcript holds it, the message otherwise — a plan-mode
-  // line is not a tool call and has only its own uuid to be found by.
-  // Destructured so the narrowing survives into the closures: they are fields of
-  // a mutable object, and TypeScript rightly forgets what it knew about one by
-  // the time the click happens.
+}
+
+/**
+ * The call when this transcript holds it, the message otherwise: what names a
+ * plan file is a plan-mode line, and saying "the call" of one would be a small
+ * lie in a button.
+ */
+function Jump({ row, onGoToCall, onGoToMessage }: { row: SessionFileRow } & Pick<Shared, 'onGoToCall' | 'onGoToMessage'>) {
   const { toolUseId, messageUuid } = row;
-  const jump = toolUseId
-    ? { run: () => onGoToCall(toolUseId), why: 'Go to the call that handed it over', label: '↑ the call' }
-    : messageUuid
-      ? // A plan file is not delivered by a call: what names it is a plan-mode
-        // line, and saying "the call" of one would be a small lie in a button.
-        { run: () => onGoToMessage(messageUuid), why: 'Go to where the conversation recorded it', label: '↑ the line' }
-      : { run: null, why: 'Nothing in this transcript points at it', label: '↑ the call' };
-
+  if (!toolUseId && messageUuid) {
+    return (
+      <JumpButton onJump={() => onGoToMessage(messageUuid)} title="Go to where the conversation recorded it">
+        ↑ the line
+      </JumpButton>
+    );
+  }
   return (
-    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded px-2 py-1 text-xs hover:bg-[var(--bg-hover)]">
-      <span aria-hidden className="shrink-0 opacity-70">
-        {row.kind === 'plan' ? '📋' : row.isImage ? '🖼' : '📄'}
-      </span>
-      {ref && ctx ? (
-        <FileLink
-          ctx={ctx}
-          fileRef={ref}
-          className="shrink-0 cursor-pointer font-medium text-[var(--accent)] underline decoration-dotted underline-offset-2 hover:decoration-solid"
-          title={`Open ${row.path}`}
-        >
-          {row.name}
-        </FileLink>
-      ) : (
-        <span className="shrink-0 font-medium">{row.name}</span>
-      )}
-      {/* Only where a repeat means a second delivery. Plan mode writes the same
-          precomputed path on every line it emits — up to 60 of them in one
-          session — and `×47` beside a plan would be counting mentions of a file
-          as if it had been handed over 47 times. */}
-      {row.count > 1 && row.kind !== 'plan' && (
-        <span className="shrink-0 text-[10px] text-[var(--text-dim)]" title={`Handed over ${String(row.count)} times`}>
-          ×{row.count}
-        </span>
-      )}
-      {sent && (
-        <span className="shrink-0 text-[11px] text-[var(--text-dim)]" title="As sent — what the transcript recorded">
-          {sent}
-        </span>
-      )}
-      {row.action && row.action !== 'publish' && <Chip tone="quiet" title={`Artifact action: ${row.action}`}>{row.action}</Chip>}
-      {row.unvalidated && (
-        <Chip tone="warn" title="Claude Code could not confirm the file was at this path when it was sent.">
-          unconfirmed path
-        </Chip>
-      )}
-      {row.pending && (
-        <Chip tone="quiet" title="No result recorded: it was still in flight when the transcript was written.">
-          still sending
-        </Chip>
-      )}
-      {row.failed && (
-        <Chip tone="warn" title="The tool reported an error. The file may never have reached the user.">
-          it failed
-        </Chip>
-      )}
-      {/* The note takes the slack so the two ends of the row stay put: the
-          delivery's caption is the half that says which screenshot is which. */}
-      <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--text-dim)]/80" title={row.note ?? undefined}>
-        {row.note}
-      </span>
-      <DiskState row={row} stat={stat} pending={pending} />
-      {row.timestamp && <span className="shrink-0 text-[10px] text-[var(--text-dim)]/70">{formatDateTime(row.timestamp)}</span>}
-      <span className="w-40 shrink-0 truncate text-right font-mono text-[10px] text-[var(--text-dim)]/70" title={row.path}>
-        {folderTail(row.path, row.name)}
-      </span>
-      <JumpButton jump={jump} />
-    </div>
+    <JumpButton
+      onJump={toolUseId ? () => onGoToCall(toolUseId) : null}
+      title={toolUseId ? 'Go to the call that handed it over' : 'Nothing in this transcript points at it'}
+    >
+      ↑ the call
+    </JumpButton>
   );
 }
 
-function Section({
-  title,
-  hint,
-  rows,
-  stats,
-  pending,
-  onGoToCall,
-  onGoToMessage,
-}: {
-  title: string;
-  hint: string;
-  rows: SessionFileRow[];
-  stats: Map<string, FileStatEntry>;
-  pending: boolean;
-  onGoToCall: (toolUseId: string) => void;
-  onGoToMessage: (uuid: string) => void;
-}) {
-  if (rows.length === 0) return null;
+function Row({ row, alone, quietGone, ...shared }: { row: SessionFileRow; alone: boolean; quietGone: boolean } & Shared) {
+  const { stateOf, folderOf, openPath } = shared;
+  const disk = stateOf(row);
+  const words = disk.state === 'gone' && quietGone ? null : STATE_WORDS[disk.state];
+  // BUILT, not parsed: the call wrote a whole path, so every character is in it.
+  const ref: FileRef = { path: row.path, kind: 'absolute' };
+  const facts = [
+    alone && row.timestamp && formatDateTimeShort(row.timestamp),
+    words && <span className={disk.state === 'changed' ? 'text-amber-300/90' : undefined}>{words}</span>,
+    row.action && row.action !== 'publish' && row.action,
+  ];
   return (
-    <div className="mb-2 last:mb-0">
-      <div className="mb-0.5 px-2 text-[10px] font-semibold tracking-wider text-[var(--text-dim)] uppercase">
-        {title} — {rows.length}
-        <span className="ml-2 font-normal normal-case opacity-70">{hint}</span>
+    <FileRow
+      name={row.name}
+      title={[row.path, row.timestamp && `First handed over ${formatDateTime(row.timestamp)}`, row.mediaType, disk.detail]
+        .filter(Boolean)
+        .join('\n')}
+      dir={folderOf(row, alone)}
+      facts={facts}
+      note={alone ? row.note : null}
+      marks={
+        <>
+          {/* Only where a repeat means a second delivery. Plan mode writes the
+              same precomputed path on every line it emits — up to 60 of them in
+              one session — and `×47` there would be counting mentions. */}
+          {row.count > 1 && row.kind !== 'plan' && (
+            <span className="shrink-0 text-[11px] text-[var(--text-dim)]" title={`Handed over ${String(row.count)} times`}>
+              ×{row.count}
+            </span>
+          )}
+          {row.unvalidated && (
+            <Chip tone="warn" title="Claude Code could not confirm the file was at this path when it was sent.">
+              unconfirmed path
+            </Chip>
+          )}
+          {row.pending && (
+            <Chip tone="quiet" title="No result recorded: it was still in flight when the transcript was written.">
+              still sending
+            </Chip>
+          )}
+          {row.failed && (
+            <Chip tone="warn" title="The tool reported an error. The file may never have reached the user.">
+              it failed
+            </Chip>
+          )}
+        </>
+      }
+      right={
+        row.sizeBytes !== null && (
+          <span className="shrink-0 text-[11px] text-[var(--text-dim)] tabular-nums" title="As sent">
+            {formatBytes(row.sizeBytes)}
+          </span>
+        )
+      }
+      dim={disk.state === 'gone'}
+      active={row.key === openPath}
+      open={ref}
+      action={alone && <Jump row={row} {...shared} />}
+    />
+  );
+}
+
+function Delivery({ rows, ...shared }: { rows: SessionFileRow[] } & Shared) {
+  const [first] = rows;
+  if (rows.length === 1) return <Row row={first} alone quietGone={false} {...shared} />;
+  const allGone = rows.every((r) => shared.stateOf(r).state === 'gone');
+  return (
+    <div className="my-1 rounded border border-[var(--border)] pb-1">
+      <div className="flex min-w-0 items-center gap-2 px-2 py-1.5">
+        <div className="min-w-0 flex-1">
+          {first.note && <p className="line-clamp-2 text-xs leading-4 text-[var(--text)]" title={first.note}>{first.note}</p>}
+          <p className="text-[11px] text-[var(--text-dim)]">
+            {first.timestamp && `${formatDateTimeShort(first.timestamp)} · `}
+            {rows.length} files{allGone && ' · none on disk any more'}
+          </p>
+        </div>
+        <Jump row={first} {...shared} />
       </div>
       {rows.map((row) => (
-        <FileRow
-          key={row.key}
-          row={row}
-          stat={stats.get(row.key)}
-          pending={pending}
-          onGoToCall={onGoToCall}
-          onGoToMessage={onGoToMessage}
-        />
+        <Row key={row.key} row={row} alone={false} quietGone={allGone} {...shared} />
       ))}
     </div>
   );
 }
+
+const SECTIONS: { kind: SessionFileKind; title: string; of: (f: SessionFiles) => SessionFileRow[]; note?: string }[] = [
+  { kind: 'sent', title: 'Delivered to you', of: (f) => f.sent },
+  { kind: 'artifact', title: 'Published as an artifact', of: (f) => f.artifacts, note: 'The local file each page was made from.' },
+  { kind: 'plan', title: 'Plan files', of: (f) => f.plans, note: 'Each holds only the latest plan written to it.' },
+];
 
 /**
  * Everything the session handed over, in one place, with the state of each on
@@ -234,22 +210,24 @@ function Section({
  * these paths live in the session's temp scratchpad, so "it is not there any
  * more" is the ordinary state of a delivery rather than a failure, and a list of
  * dead links that does not admit it is worth less than no list.
- *
- * A plan file is the one row that names a file the session did not choose the
- * name of, and it holds only the LATEST plan for that slug — said in the section
- * hint rather than per row, because it is true of every one of them.
  */
 export function SessionFilesPanel({
   sessionId,
   files,
+  openPath,
   onGoToCall,
   onGoToMessage,
 }: {
   sessionId: string;
   files: SessionFiles;
+  /** The one in the column, as `normalisePath` spells it. */
+  openPath: string | null;
   onGoToCall: (toolUseId: string) => void;
   onGoToMessage: (uuid: string) => void;
 }) {
+  const projectPath = useFileRefs()?.projectPath ?? '';
+  const [query, setQuery] = useState('');
+  const [shut, toggle] = useRememberedSet(`sent:${sessionId}`);
   const paths = sessionFilePaths(files);
   const statsQ = useQuery({
     // Keyed on the paths and not on the session: a live session that delivers
@@ -263,42 +241,44 @@ export function SessionFilesPanel({
   // Joined on the ref the server echoed back, normalised the one way the whole
   // app normalises a path — never on the resolved one, which is the server's
   // answer and not the key any row here was built with.
-  const stats = new Map((statsQ.data?.files ?? []).map((f) => [normalisePath(f.ref), f]));
+  const stats = useMemo(() => new Map((statsQ.data?.files ?? []).map((f) => [normalisePath(f.ref), f])), [statsQ.data]);
+
+  const asked = query.trim();
+  const matches = (row: SessionFileRow) => !asked || pathMatches(`${row.path} ${row.note ?? ''}`, asked);
+  const sections = SECTIONS.map((s) => ({ ...s, rows: s.of(files).filter(matches) })).filter((s) => s.rows.length > 0);
+  const named = new Map<string, number>();
+  for (const { rows } of sections) for (const r of rows) named.set(r.name, (named.get(r.name) ?? 0) + 1);
+  const shared: Shared = {
+    folderOf: (row, alone) =>
+      alone || (named.get(row.name) ?? 0) > 1 ? placeLabel(placeOf(row.path, projectPath)) : undefined,
+    stateOf: (row) => diskState(row, stats.get(row.key)),
+    openPath,
+    onGoToCall,
+    onGoToMessage,
+  };
 
   return (
-    <div className="px-4 py-3">
-      {/* The name and the count are the inspector's title bar now. */}
-      <div className="mb-2 text-[11px] text-[var(--text-dim)]/80">
-        sizes are as sent; the state on the right is the disk right now
-        {statsQ.isError && <span className="ml-2 text-red-400">could not read the disk: {String(statsQ.error)}</span>}
+    <>
+      <ListBar total={paths.length} query={query} onQuery={setQuery} />
+      <div className="px-2 py-2">
+        {statsQ.isError && (
+          <p className="px-2 pb-2 text-[11px] text-red-400">Could not read the disk: {String(statsQ.error)}</p>
+        )}
+        {sections.map((s) => {
+          const open = !shut.has(s.kind);
+          return (
+            <div key={s.kind}>
+              <RowsHeading title={s.title} count={s.rows.length} note={s.note} open={open} onToggle={() => toggle(s.kind)} />
+              {open && byDelivery(s.rows).map((rows) => <Delivery key={rows[0].key} rows={rows} {...shared} />)}
+            </div>
+          );
+        })}
+        {sections.length === 0 && <NoMatch query={asked} />}
+        <PanelNote>
+          Sizes are as sent. Most of these live in a temp folder that Windows sweeps, so one that is gone from the disk
+          is an ordinary end rather than a failure.
+        </PanelNote>
       </div>
-      <Section
-        title="Delivered to you"
-        hint="SendUserFile — handed over by path; the bytes were never in the transcript"
-        rows={files.sent}
-        stats={stats}
-        pending={statsQ.isPending}
-        onGoToCall={onGoToCall}
-        onGoToMessage={onGoToMessage}
-      />
-      <Section
-        title="Published as an artifact"
-        hint="the local file the page was rendered from"
-        rows={files.artifacts}
-        stats={stats}
-        pending={statsQ.isPending}
-        onGoToCall={onGoToCall}
-        onGoToMessage={onGoToMessage}
-      />
-      <Section
-        title="Plan files"
-        hint="~/.claude/plans — one file per slug, holding only the LATEST plan written to it"
-        rows={files.plans}
-        stats={stats}
-        pending={statsQ.isPending}
-        onGoToCall={onGoToCall}
-        onGoToMessage={onGoToMessage}
-      />
-    </div>
+    </>
   );
 }
