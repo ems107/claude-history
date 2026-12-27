@@ -628,10 +628,15 @@ function popTopSheet() {
  * a pop of ours was still on its way, and a push would have landed in the middle
  * of it. Pushed when it lands, if the tap still counts by then; if not, each
  * layer is waiting for the next one anyway.
+ *
+ * Nor while a page is waiting to be replaced (`replaceUnderSheets`): it tells
+ * that it has landed by not standing on a marker, and one pushed first would
+ * leave it waiting for the next Back.
  */
 const owed = new Set<() => void>();
+let replacing = 0;
 function payOwed() {
-  if (selfPops > 0) return;
+  if (selfPops > 0 || replacing > 0) return;
   const pushes = [...owed];
   owed.clear();
   if (gestureDepth > 0) for (const push of pushes) push();
@@ -656,13 +661,14 @@ export function replaceUnderSheets(replace: () => void, staying = false): void {
   }
   for (const layer of layers) layer.rearm();
   selfPops++;
+  replacing++;
   window.addEventListener('popstate', function landed() {
     // Still on a marker: an orphan, being spent.
     if (onMarker()) return;
     window.removeEventListener('popstate', landed);
+    replacing--;
     replace();
-    if (!staying) return;
-    for (const layer of layers) layer.owe();
+    if (staying) for (const layer of layers) layer.owe();
     payOwed();
   });
   window.history.go(-layers.length);
