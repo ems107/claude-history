@@ -1,107 +1,15 @@
 import type { ScratchpadEntry, ScratchpadResponse } from '@claude-history/shared';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { api } from '../../api/client.ts';
 import { useHideLocalOnly, useLocalOnly } from '../../api/useLocal.ts';
-import { isImagePath } from '../../lib/fileRefs.ts';
-import { formatBytes, formatDateTime } from '../../lib/format.ts';
-import { FoldHeader } from '../FoldHeader.tsx';
-import { useFileRefs } from './FileRefContext.ts';
-import { FileLink } from './FileRefLink.tsx';
+import { normalisePath } from '../../lib/fileRefs.ts';
+import { pathMatches } from '../../lib/filePlaces.ts';
+import { formatBytes, formatDateTime, formatDateTimeShort } from '../../lib/format.ts';
+import { useRemembered, useRememberedSet } from '../../lib/remembered.ts';
+import { actionClass } from '../controlClass.ts';
+import { FileRow, ListBar, NoMatch, PanelNote, TreeFile, TreeFolder } from './fileRows.tsx';
 
-/**
- * How far the indent is allowed to travel before it stops.
- *
- * `SubagentsPanel`'s rule and its reason: every level of indent is width taken
- * off the name in a column that can be dragged down to 320 px, and a scratchpad
- * holding an unpacked toolchain nests further than any indent could usefully
- * show. Past the cap the rows sit level — you got there by opening four folders,
- * so where you are is not in doubt.
- */
-const MAX_INDENT = 4;
-
-/** One row, and which of the two kinds it is. */
-function Row({
-  entry,
-  open,
-  onToggle,
-}: {
-  entry: ScratchpadEntry;
-  /** Directories only. */
-  open: boolean;
-  onToggle: () => void;
-}) {
-  const ctx = useFileRefs();
-  const indent = { marginLeft: `${String(Math.min(entry.depth, MAX_INDENT) * 0.75)}rem` };
-
-  if (entry.isDirectory) {
-    const count =
-      entry.childCount === null
-        ? null
-        : `${String(entry.childCount)} item${entry.childCount === 1 ? '' : 's'}`;
-    return (
-      <FoldHeader
-        open={open}
-        onToggle={onToggle}
-        title={entry.error ?? entry.path}
-        className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded px-2 py-1 text-xs hover:bg-[var(--bg-hover)]"
-      >
-        <span style={indent} className="shrink-0 text-[var(--text-dim)]">
-          {open ? '▾' : '▸'}
-        </span>
-        <span className="min-w-0 flex-1 truncate font-medium">{entry.name}</span>
-        {/* An unreadable folder says so where its count would be: the row is
-            still true — something is there — and the number is the part that
-            is not knowable. */}
-        {entry.error ? (
-          <span className="shrink-0 text-[10px] text-amber-500/90">cannot be read</span>
-        ) : (
-          count && <span className="shrink-0 text-[10px] text-[var(--text-dim)]/70">{count}</span>
-        )}
-      </FoldHeader>
-    );
-  }
-
-  return (
-    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded px-2 py-1 text-xs hover:bg-[var(--bg-hover)]">
-      <span aria-hidden style={indent} className="shrink-0 opacity-70">
-        {isImagePath(entry.path) ? '🖼' : '📄'}
-      </span>
-      {ctx ? (
-        /**
-         * The ref is BUILT rather than parsed. `parseFileRef` reads a `:12` or a
-         * `#L12` off the end of a string, which is right for a path written in
-         * prose and wrong here: this path came from a `readdir`, so every
-         * character of it is really in the name, and a file called `notes#L2.md`
-         * must open rather than resolve to one that does not exist.
-         */
-        <FileLink
-          ctx={ctx}
-          fileRef={{ path: entry.path, kind: 'absolute' }}
-          className="min-w-0 flex-1 cursor-pointer truncate font-medium text-[var(--accent)] underline decoration-dotted underline-offset-2 hover:decoration-solid"
-          title={`Open ${entry.path}`}
-        >
-          {entry.name}
-        </FileLink>
-      ) : (
-        <span className="min-w-0 flex-1 truncate font-medium">{entry.name}</span>
-      )}
-      {entry.error ? (
-        <span className="shrink-0 text-[10px] text-amber-500/90" title={entry.error}>
-          cannot be read
-        </span>
-      ) : (
-        <>
-          {entry.sizeBytes !== null && (
-            <span className="shrink-0 text-[10px] text-[var(--text-dim)]/70">{formatBytes(entry.sizeBytes)}</span>
-          )}
-          {entry.modifiedAt && (
-            <span className="shrink-0 text-[10px] text-[var(--text-dim)]/70">{formatDateTime(entry.modifiedAt)}</span>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
+type Arrangement = 'folder' | 'latest';
 
 /**
  * What the session left in the temp folder it was given to work in.
@@ -115,9 +23,24 @@ function Row({
  * directory's contents are exactly the rows after it that are deeper than it.
  * They start folded — a scratchpad with a Chrome profile in it would otherwise
  * open onto a thousand rows.
+ *
+ * It is also why this one can be searched and dated where the project's tree
+ * cannot: the whole of it is already here. `Latest` is the question people come
+ * with — what did it just write — and a tree cannot answer it.
  */
-export function ScratchpadPanel({ sessionId, data }: { sessionId: string; data: ScratchpadResponse }) {
-  const [open, setOpen] = useState<Set<string>>(new Set());
+export function ScratchpadPanel({
+  sessionId,
+  data,
+  openPath,
+}: {
+  sessionId: string;
+  data: ScratchpadResponse;
+  /** The one in the column, as `normalisePath` spells it. */
+  openPath: string | null;
+}) {
+  const [open, toggle] = useRememberedSet(`scratch:${sessionId}`);
+  const [arrangement, setArrangement] = useRemembered<Arrangement>(`scratch-by:${sessionId}`, 'folder');
+  const [query, setQuery] = useState('');
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState('');
 
@@ -141,6 +64,21 @@ export function ScratchpadPanel({ sessionId, data }: { sessionId: string; data: 
       .finally(() => setOpening(false));
   };
 
+  const asked = query.trim();
+  const files = useMemo(() => data.entries.filter((e) => !e.isDirectory), [data.entries]);
+  /** Inside the scratchpad: its own path is the same on every row. */
+  const inside = (path: string) => path.slice(data.root.length).replaceAll('\\', '/').replace(/^\/+/, '');
+  // A filter finds files wherever they are, so what it finds is a list and not a
+  // tree with most of itself missing.
+  const flat =
+    asked || arrangement === 'latest'
+      ? files
+          .filter((e) => !asked || pathMatches(inside(e.path), asked))
+          .sort((a, b) =>
+            arrangement === 'latest' ? (b.modifiedAt ?? '').localeCompare(a.modifiedAt ?? '') : 0,
+          )
+      : null;
+
   /**
    * The rows a fold leaves visible. One pass: once a folded directory is met at
    * depth d, everything deeper than d is inside it and skipped, and the first
@@ -156,58 +94,100 @@ export function ScratchpadPanel({ sessionId, data }: { sessionId: string; data: 
   }
 
   return (
-    <div className="px-4 py-3">
-      {/* The folder itself, above everything it contains. */}
-      <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span
-          className="min-w-0 flex-1 truncate font-mono text-[10px] text-[var(--text-dim)]/70"
-          title={data.root}
-        >
+    <>
+      <ListBar
+        total={files.length}
+        query={query}
+        onQuery={setQuery}
+        arrange={{
+          value: arrangement,
+          options: [
+            { key: 'folder', label: 'Folders', title: 'As the folder is' },
+            { key: 'latest', label: 'Latest', title: 'Every file, the last one written first' },
+          ],
+          onChange: (next) => setArrangement(() => next),
+        }}
+        right={
+          !hideLocal && (
+            <button
+              type="button"
+              disabled={handOff.disabled || opening}
+              onClick={openFolder}
+              title={handOff.reason ?? `Open ${data.root} in Explorer`}
+              className={actionClass}
+            >
+              Open folder
+            </button>
+          )
+        }
+      />
+      <div className="px-2 py-2">
+        {openError && <p className="px-2 pb-2 text-[11px] text-amber-500/90">{openError}</p>}
+        {flat
+          ? flat.map((e) => (
+              <FileRow
+                key={e.path}
+                name={e.name}
+                title={`${e.path}${e.modifiedAt ? `\nModified ${formatDateTime(e.modifiedAt)}` : ''}`}
+                dir={inside(e.path).split('/').slice(0, -1).join('/')}
+                facts={[e.modifiedAt && formatDateTimeShort(e.modifiedAt), e.error && 'cannot be read']}
+                right={
+                  e.sizeBytes !== null && (
+                    <span className="shrink-0 text-[11px] text-[var(--text-dim)] tabular-nums">{formatBytes(e.sizeBytes)}</span>
+                  )
+                }
+                active={normalisePath(e.path) === openPath}
+                open={{ path: e.path, kind: 'absolute' }}
+              />
+            ))
+          : visible.map((e) =>
+              e.isDirectory ? (
+                <TreeFolder
+                  key={e.path}
+                  name={e.name}
+                  title={e.error ?? e.path}
+                  depth={e.depth}
+                  open={open.has(e.path)}
+                  onToggle={() => toggle(e.path)}
+                  // An unreadable folder says so where its count would be: the
+                  // row is still true — something is there — and the number is
+                  // the part that is not knowable.
+                  right={
+                    e.error ? (
+                      <span className="text-amber-500/90">cannot be read</span>
+                    ) : (
+                      e.childCount !== null && (e.childCount === 0 ? 'empty' : e.childCount.toLocaleString())
+                    )
+                  }
+                />
+              ) : (
+                <TreeFile
+                  key={e.path}
+                  name={e.name}
+                  path={e.path}
+                  depth={e.depth}
+                  active={normalisePath(e.path) === openPath}
+                  right={
+                    e.error ? (
+                      <span className="text-amber-500/90">cannot be read</span>
+                    ) : (
+                      e.sizeBytes !== null && formatBytes(e.sizeBytes)
+                    )
+                  }
+                />
+              ),
+            )}
+        {flat?.length === 0 && (asked ? <NoMatch query={asked} /> : <PanelNote>There are only empty folders left in here.</PanelNote>)}
+        <PanelNote>
+          {/* Never a silent cap: the folder holds more than this. */}
+          {data.truncated &&
+            `The listing stopped at ${data.entries.length.toLocaleString()} entries, and there is more in the folder than this. `}
+          What this session wrote while it worked, in a temp folder that Windows sweeps.
+        </PanelNote>
+        <p className="truncate-start truncate px-2 text-[11px] text-[var(--text-dim)]/80" title={data.root}>
           {data.root}
-        </span>
-        {!hideLocal && (
-          <button
-            type="button"
-            disabled={handOff.disabled || opening}
-            onClick={openFolder}
-            title={handOff.reason ?? `Open ${data.root} in Explorer`}
-            className={`shrink-0 rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] ${
-              handOff.disabled || opening
-                ? 'cursor-default opacity-40'
-                : 'cursor-pointer hover:border-[var(--text-dim)] hover:text-[var(--text)]'
-            }`}
-          >
-            Open folder
-          </button>
-        )}
+        </p>
       </div>
-      {openError && <div className="mb-2 text-[11px] text-amber-500/90">{openError}</div>}
-      <div className="mb-2 text-[11px] text-[var(--text-dim)]/80">
-        what this session wrote while it worked — a temp folder, so Windows sweeps it
-      </div>
-      {visible.map((entry) => (
-        <Row
-          key={entry.path}
-          entry={entry}
-          open={open.has(entry.path)}
-          onToggle={() =>
-            setOpen((prev) => {
-              const next = new Set(prev);
-              if (next.has(entry.path)) next.delete(entry.path);
-              else next.add(entry.path);
-              return next;
-            })
-          }
-        />
-      ))}
-      {/* Never a silent cap: the folder holds more than this, and the button
-          above is the way to the rest of it. */}
-      {data.truncated && (
-        <div className="mt-2 border-t border-[var(--border)] pt-2 text-[11px] text-[var(--text-dim)]/80">
-          The listing stopped at {data.entries.length.toLocaleString()} entries — there is more in the folder than
-          this. Open it to see the rest.
-        </div>
-      )}
-    </div>
+    </>
   );
 }

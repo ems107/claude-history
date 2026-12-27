@@ -22,6 +22,7 @@ import { useNotifications } from '../api/useNotifications.ts';
 import { useReadMarks } from '../api/useReadMarks.ts';
 import { useShells } from '../api/useShells.ts';
 import { draftSessionDetail } from '../lib/draftSession.ts';
+import { CHANGED_FILE_PARAM } from '../lib/changedFiles.ts';
 import { FILE_PARAM, type FileRef, formatFileRef, normalisePath, parseFileRef } from '../lib/fileRefs.ts';
 import { handover } from '../lib/handover.ts';
 import { collectMentionedFiles, filterMentions } from '../lib/mentionedFiles.ts';
@@ -34,13 +35,22 @@ import { buildToolCallIndex } from '../lib/toolCalls.ts';
 import { isFromTerminal } from '../lib/terminalPrefs.ts';
 import { turnActivity } from '../lib/turnActivity.ts';
 import { useInspector } from '../lib/inspector.ts';
-import { useBackDismiss, useHideOnScroll, useIsMobile, useIsTyping, useTerminalNeedsRoom } from '../lib/mobile.ts';
+import {
+  MOBILE_QUERY,
+  replaceUnderSheets,
+  useBackDismiss,
+  useHideOnScroll,
+  useIsMobile,
+  useIsTyping,
+  useTerminalNeedsRoom,
+} from '../lib/mobile.ts';
 import { useColumnWidth, useSideLayout } from '../lib/sideColumns.ts';
 import { useReadingPrefs } from '../lib/readingPrefs.ts';
 import { useViewPrefs, WIDTH_FULL, ZOOM_DEFAULT } from '../lib/viewPrefs.ts';
 import { useWindowFocused } from '../lib/windowFocus.ts';
 import { Composer } from '../components/viewer/Composer.tsx';
 import { FindBar, FindButton, useFindBar } from '../components/viewer/FindBar.tsx';
+import { ChangedFileColumn } from '../components/viewer/ChangedFileColumn.tsx';
 import { FileChangesPanel } from '../components/viewer/FileChangesPanel.tsx';
 import { MentionedFilesPanel } from '../components/viewer/MentionedFilesPanel.tsx';
 import { SessionFilesPanel } from '../components/viewer/SessionFilesPanel.tsx';
@@ -101,6 +111,24 @@ const AGENT_TOOL_PARAM = 'agentTool';
 const AGENT_MSG_PARAM = 'agentMsg';
 /** The request open beside the conversation: what Claude was sent for one reply. */
 const REQUEST_PARAM = 'request';
+/**
+ * Everything in the URL that says what is in the column beside the session, the
+ * anchors inside it included.
+ *
+ * **One column, never two**: whatever it holds is the same kind of thing in the
+ * same place, and two of them leave the conversation a strip between two panels.
+ * So opening one of these is clearing the lot and writing its own, in one place
+ * (`setColumn`) rather than each opener knowing the names of the others.
+ */
+const COLUMN_PARAMS = [
+  REV_FILE_PARAM,
+  FILE_PARAM,
+  CHANGED_FILE_PARAM,
+  REQUEST_PARAM,
+  'agent',
+  AGENT_TOOL_PARAM,
+  AGENT_MSG_PARAM,
+];
 
 /**
  * An address somebody else can open, built from nothing but the anchor: the
@@ -294,18 +322,18 @@ export function SessionViewPage() {
   /**
    * One file of a branch review, open in the column.
    *
-   * Read FIRST of the three, and the precedence below is the rule "one column
-   * beside the session, never two" written down rather than trusted: every
-   * opener already clears the other two parameters, and this is what keeps a
-   * link somebody pasted with two of them from drawing two columns.
+   * Read FIRST, and the precedence below is the rule "one column beside the
+   * session, never two" (`COLUMN_PARAMS`) written down rather than trusted:
+   * every opener already clears the others, and this is what keeps a link
+   * somebody pasted with two of them from drawing two columns.
    */
   const revFileParam = searchParams.get(REV_FILE_PARAM);
   /** Read here rather than beside `fileRef`, because the drawer below defers to it. */
   const fileParam = revFileParam ? null : searchParams.get(FILE_PARAM);
-  /** `null` while a file is open — one column beside the session, never two (see `fileRef`). */
-  const requestId = revFileParam || fileParam ? null : searchParams.get(REQUEST_PARAM);
-  /** `null` while a file or a request is open, by the same rule. */
-  const agentId = revFileParam || fileParam || requestId ? null : searchParams.get('agent');
+  /** What the session changed in one file, by its absolute path. */
+  const changedFile = revFileParam || fileParam ? null : searchParams.get(CHANGED_FILE_PARAM);
+  const requestId = revFileParam || fileParam || changedFile ? null : searchParams.get(REQUEST_PARAM);
+  const agentId = revFileParam || fileParam || changedFile || requestId ? null : searchParams.get('agent');
   /**
    * The subagent list, open from the URL rather than from state: the ⑂ badge in
    * the session list opens a session straight onto it, and the link can be
@@ -326,45 +354,28 @@ export function SessionViewPage() {
   // effect must fire for the link, not for a re-render.
   const highlight = useMemo(() => parseHighlight(searchParams), [searchParams]);
 
-  const closeAgent = useCallback(() => {
-    setSearchParams(
-      (prev) => {
-        const sp = new URLSearchParams(prev);
-        sp.delete('agent');
-        return sp;
-      },
-      { replace: true },
-    );
-  }, [setSearchParams]);
-
-  const openAgent = useCallback(
-    (aid: string, anchor?: { tool?: string; msg?: string }) => {
+  /** Puts one thing in the column — or nothing, which closes whatever is there. */
+  const setColumn = useCallback(
+    (params: Record<string, string | undefined>) =>
       setSearchParams(
         (prev) => {
           const sp = new URLSearchParams(prev);
-          sp.set('agent', aid);
-          // One column beside the session, never two: see `fileRef` below for
-          // the rule and what it costs.
-          sp.delete(FILE_PARAM);
-          sp.delete(REV_FILE_PARAM);
-          sp.delete(REQUEST_PARAM);
-          // Anchors INSIDE the drawer, and always rewritten together: one left
-          // over from a previous jump would point into another agent's
-          // transcript, where it resolves to nothing at all.
-          for (const [param, value] of [
-            [AGENT_TOOL_PARAM, anchor?.tool],
-            [AGENT_MSG_PARAM, anchor?.msg],
-          ] as const) {
-            if (value) sp.set(param, value);
-            else sp.delete(param);
-          }
+          for (const p of COLUMN_PARAMS) sp.delete(p);
+          for (const [p, value] of Object.entries(params)) if (value) sp.set(p, value);
           return sp;
         },
         { replace: true },
-      );
+      ),
+    [setSearchParams],
+  );
+  const closeColumn = useCallback(() => setColumn({}), [setColumn]);
+
+  const openAgent = useCallback(
+    (aid: string, anchor?: { tool?: string; msg?: string }) => {
+      setColumn({ agent: aid, [AGENT_TOOL_PARAM]: anchor?.tool, [AGENT_MSG_PARAM]: anchor?.msg });
       setJumpNonce((n) => n + 1);
     },
-    [setSearchParams],
+    [setColumn],
   );
 
   const toggleAgents = useCallback(() => {
@@ -400,26 +411,43 @@ export function SessionViewPage() {
    * `?tool=` left over from the previous click would win over the `?msg=` just
    * asked for. The search marks go too — they belong to the search that put
    * them there, not to a jump made from the panel.
+   *
+   * **On a phone it also takes away what is covering the conversation.** A panel
+   * and a column are sheets there, over the whole window: a jump that left them
+   * up landed where nobody could see it, and the button read as broken.
    */
+  const covering = useRef<{ close: () => void } | null>(null);
   const jumpTo = useCallback(
     (param: string, value: string, terms: string[] = []) => {
-      setSearchParams(
-        (prev) => {
-          const sp = new URLSearchParams(prev);
-          for (const p of [TOOL_PARAM, 'msg']) sp.delete(p);
-          sp.set(param, value);
-          // Always rewritten, which is what makes the comment above true: the
-          // words belong to the jump that asked for them, so a jump with none
-          // clears a previous search's, and a jump WITH them arrives marked. It
-          // is the same `?hl=` a search result carries — one mechanism, so a
-          // panel's jump lands the way the search's does.
-          setHighlightTerms(sp, terms);
-          return sp;
-        },
-        { replace: true },
-      );
-      setJumpNonce((n) => n + 1);
-      setJumps((n) => n + 1);
+      const sheets = covering.current;
+      const go = () => {
+        setSearchParams(
+          (prev) => {
+            const sp = new URLSearchParams(prev);
+            for (const p of [TOOL_PARAM, 'msg']) sp.delete(p);
+            if (sheets) for (const p of [...COLUMN_PARAMS, AGENTS_PARAM]) sp.delete(p);
+            sp.set(param, value);
+            // Always rewritten, which is what makes the comment above true: the
+            // words belong to the jump that asked for them, so a jump with none
+            // clears a previous search's, and a jump WITH them arrives marked. It
+            // is the same `?hl=` a search result carries — one mechanism, so a
+            // panel's jump lands the way the search's does.
+            setHighlightTerms(sp, terms);
+            return sp;
+          },
+          { replace: true },
+        );
+        setJumpNonce((n) => n + 1);
+        setJumps((n) => n + 1);
+      };
+      if (!sheets) {
+        go();
+        return;
+      }
+      // Under the sheets, or Back from the message would go to a URL that opens
+      // one of them again.
+      replaceUnderSheets(go);
+      sheets.close();
     },
     [setSearchParams],
   );
@@ -428,14 +456,8 @@ export function SessionViewPage() {
    * The file a link in the conversation opened. Parsed by the same function
    * that produced the parameter, so the URL is read by the code that wrote it.
    *
-   * **One column beside the session, never two.** The file and a subagent's
-   * transcript are the same kind of thing in the same place, and two of them
-   * leave the conversation a strip between two panels — which is what the reader
-   * came for. Both writers clear the other (`openFile` below, `openAgent`
-   * above); this is the same rule at the reading end, so a URL carrying both —
-   * typed, or pasted from before the rule existed — still draws one thing. The
-   * file wins because it is the only one of the two that can be opened from
-   * inside the other, so where both are set it is the later intent.
+   * The file wins over an agent in `COLUMN_PARAMS`' order because it can be
+   * opened from inside the other, so where both are set it is the later intent.
    *
    * What it costs is stated here because it was once a reason not to do it: a
    * path clicked inside a subagent's report closes the report, and the place you
@@ -444,83 +466,16 @@ export function SessionViewPage() {
    */
   const fileRef = useMemo(() => (fileParam ? parseFileRef(fileParam) : null), [fileParam]);
 
-  const closeFile = useCallback(() => {
-    setSearchParams(
-      (prev) => {
-        const sp = new URLSearchParams(prev);
-        sp.delete(FILE_PARAM);
-        return sp;
-      },
-      { replace: true },
-    );
-  }, [setSearchParams]);
-
   /**
    * One file of the branch review, in the column. The base branch is NOT in
    * the URL: it is the panel's choice, and the panel works it out from the
    * repository and from the review already under way — a link carrying a stale
    * branch name would open on a comparison nobody asked for.
    */
-  const openRevisionFile = useCallback(
-    (path: string) =>
-      setSearchParams(
-        (prev) => {
-          const sp = new URLSearchParams(prev);
-          sp.set(REV_FILE_PARAM, path);
-          sp.delete(FILE_PARAM);
-          sp.delete(REQUEST_PARAM);
-          sp.delete('agent');
-          sp.delete(AGENT_TOOL_PARAM);
-          sp.delete(AGENT_MSG_PARAM);
-          return sp;
-        },
-        { replace: true },
-      ),
-    [setSearchParams],
-  );
-  const closeRevisionFile = useCallback(() => {
-    setSearchParams(
-      (prev) => {
-        const sp = new URLSearchParams(prev);
-        sp.delete(REV_FILE_PARAM);
-        return sp;
-      },
-      { replace: true },
-    );
-  }, [setSearchParams]);
-
-  /**
-   * One request, in the column — from the Requests panel, or from the context
-   * pill of the reply it produced. The fourth thing that column can hold, and
-   * by the same rule as the other three: opening it closes them.
-   */
-  const openRequest = useCallback(
-    (rid: string) =>
-      setSearchParams(
-        (prev) => {
-          const sp = new URLSearchParams(prev);
-          sp.set(REQUEST_PARAM, rid);
-          sp.delete(FILE_PARAM);
-          sp.delete(REV_FILE_PARAM);
-          sp.delete('agent');
-          sp.delete(AGENT_TOOL_PARAM);
-          sp.delete(AGENT_MSG_PARAM);
-          return sp;
-        },
-        { replace: true },
-      ),
-    [setSearchParams],
-  );
-  const closeRequest = useCallback(() => {
-    setSearchParams(
-      (prev) => {
-        const sp = new URLSearchParams(prev);
-        sp.delete(REQUEST_PARAM);
-        return sp;
-      },
-      { replace: true },
-    );
-  }, [setSearchParams]);
+  const openRevisionFile = useCallback((path: string) => setColumn({ [REV_FILE_PARAM]: path }), [setColumn]);
+  const openChangedFile = useCallback((path: string) => setColumn({ [CHANGED_FILE_PARAM]: path }), [setColumn]);
+  /** One request — from the Requests panel, or from the context pill of the reply it produced. */
+  const openRequest = useCallback((rid: string) => setColumn({ [REQUEST_PARAM]: rid }), [setColumn]);
 
   const projectPath = session?.summary.projectPath ?? '';
   const fileRefs = useMemo<FileRefContextValue>(
@@ -531,25 +486,18 @@ export function SessionViewPage() {
       // copied link should open that file in that session, not carry somebody
       // else's search marks along.
       hrefFor: (ref: FileRef) => `/session/${id}?${FILE_PARAM}=${encodeURIComponent(formatFileRef(ref))}`,
-      openFile: (ref: FileRef) =>
-        setSearchParams(
-          (prev) => {
-            const sp = new URLSearchParams(prev);
-            sp.set(FILE_PARAM, formatFileRef(ref));
-            // The other columns go, with the anchors that only mean anything
-            // inside one of them — one column beside the session, never two.
-            sp.delete('agent');
-            sp.delete(AGENT_TOOL_PARAM);
-            sp.delete(AGENT_MSG_PARAM);
-            sp.delete(REV_FILE_PARAM);
-            sp.delete(REQUEST_PARAM);
-            return sp;
-          },
-          { replace: true },
-        ),
+      openFile: (ref: FileRef) => setColumn({ [FILE_PARAM]: formatFileRef(ref) }),
     }),
-    [id, projectPath, setSearchParams],
+    [id, projectPath, setColumn],
   );
+  /**
+   * The file in the column, so a list can say which of its rows that is. Whole,
+   * because every list holds whole paths and a link in an answer may not.
+   */
+  const openFilePath = fileRef
+    ? normalisePath(fileRef.kind === 'absolute' ? fileRef.path : `${projectPath}/${fileRef.path}`)
+    : null;
+  const columnOpen = !!(revFileParam || fileRef || changedFile || requestId || agentId);
 
   /**
    * Ctrl+F, and it is on whatever else is open.
@@ -1112,7 +1060,7 @@ export function SessionViewPage() {
   const sideLayout = useSideLayout({
     mobile,
     inspector: inspector.open === null ? null : inspector.width,
-    column: agentId || fileRef || revFileParam || requestId ? column.width : null,
+    column: columnOpen ? column.width : null,
     // Whichever seam is under the hand wins, and the other gives way to its
     // floor — the pane you are dragging is the one you mean. At rest it is the
     // column's, which is the thing just opened to be looked at.
@@ -1124,10 +1072,19 @@ export function SessionViewPage() {
     [column, sideLayout.maxColumn],
   );
 
+  // The subagent list is closed by its parameter going, which the jump does
+  // itself: closing it here as well would write the URL twice in one gesture.
+  const closeInspector = inspector.close;
+  const agentListOpen = inspector.open === 'agents';
+  covering.current =
+    mobile && (columnOpen || inspector.open !== null)
+      ? { close: () => (agentListOpen ? undefined : closeInspector()) }
+      : null;
+
   const navigate = useNavigate();
 
   /**
-   * Android's Back, on the five things Escape unwinds.
+   * Android's Back, on the things Escape unwinds.
    *
    * One registration each rather than one chain, because on a phone these are
    * sheets stacked over the conversation and Back means "close the one on top"
@@ -1136,10 +1093,11 @@ export function SessionViewPage() {
    * up. Every one of them is a no-op on a desktop, where these are columns and
    * Escape is the way out.
    */
-  useBackDismiss(!!fileRef, closeFile);
-  useBackDismiss(!!agentId, closeAgent);
-  useBackDismiss(!!requestId, closeRequest);
-  useBackDismiss(!!revFileParam, closeRevisionFile);
+  useBackDismiss(!!fileRef, closeColumn);
+  useBackDismiss(!!agentId, closeColumn);
+  useBackDismiss(!!requestId, closeColumn);
+  useBackDismiss(!!revFileParam, closeColumn);
+  useBackDismiss(!!changedFile, closeColumn);
   useBackDismiss(inspector.open !== null, inspector.close);
   useBackDismiss(finder.isOpen, finder.close);
 
@@ -1153,11 +1111,8 @@ export function SessionViewPage() {
       // focus; this is the one that stays true when it moves.)
       if (isFromTerminal(e.target)) return;
       // Outermost first: the column beside the session, then the rail's panel
-      // inside it, then the page. The first three branches can no longer be
-      // true together — a file, a subagent transcript and one file of a branch
-      // review are one slot — so the order between them is only what it costs
-      // to read; the order that matters is that a column closes before the
-      // panel it was opened from.
+      // inside it, then the page. A column closes before the panel it was opened
+      // from.
       //
       // The inspector is one branch for every panel, which is what makes this
       // list honest: only the subagent list was ever in it, because putting one
@@ -1168,10 +1123,7 @@ export function SessionViewPage() {
       // closing it closes nothing you are looking at. Its own input handles
       // Escape and stops it there, so this branch is for an Escape pressed while
       // reading, with the bar still open behind you.
-      if (fileRef) closeFile();
-      else if (agentId) closeAgent();
-      else if (requestId) closeRequest();
-      else if (revFileParam) closeRevisionFile();
+      if (columnOpen) closeColumn();
       else if (inspector.open !== null) inspector.close();
       else if (finder.isOpen) finder.close();
       // Over a terminal that fills the page it is one keystroke away from being
@@ -1181,14 +1133,8 @@ export function SessionViewPage() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
-    fileRef,
-    closeFile,
-    agentId,
-    closeAgent,
-    requestId,
-    closeRequest,
-    revFileParam,
-    closeRevisionFile,
+    columnOpen,
+    closeColumn,
     inspector,
     finder.isOpen,
     finder.close,
@@ -1590,7 +1536,7 @@ export function SessionViewPage() {
           />
         );
       case 'files':
-        return <FilesPanel sessionId={id} root={filesRoot.data ?? null} />;
+        return <FilesPanel sessionId={id} root={filesRoot.data ?? null} openPath={openFilePath} />;
       case 'revision':
         return (
           <RevisionPanel
@@ -1598,15 +1544,19 @@ export function SessionViewPage() {
             base={revisionBase}
             onBase={setRevisionBase}
             openPath={revFileParam}
+            hrefFor={(path) => sessionUrl(id, { [REV_FILE_PARAM]: path })}
             onOpenFile={openRevisionFile}
           />
         );
       case 'changed':
         return (
           <FileChangesPanel
+            sessionId={id}
             fileChanges={session.fileChanges}
             turns={session.turns}
-            onGoToCall={(toolUseId) => jumpTo(TOOL_PARAM, toolUseId)}
+            openPath={changedFile ? normalisePath(changedFile) : openFilePath}
+            hrefFor={(path) => sessionUrl(id, { [CHANGED_FILE_PARAM]: path })}
+            onOpen={openChangedFile}
           />
         );
       case 'sent':
@@ -1614,6 +1564,7 @@ export function SessionViewPage() {
           <SessionFilesPanel
             sessionId={id}
             files={sessionFiles}
+            openPath={openFilePath}
             onGoToCall={(toolUseId) => jumpTo(TOOL_PARAM, toolUseId)}
             onGoToMessage={(uuid) => jumpTo('msg', uuid)}
           />
@@ -1621,6 +1572,8 @@ export function SessionViewPage() {
       case 'mentioned':
         return (
           <MentionedFilesPanel
+            sessionId={id}
+            openPath={openFilePath}
             data={mentioned}
             pending={mentionStats.isPending && mentionRefs.length > 0}
             error={mentionStats.isError ? String(mentionStats.error) : null}
@@ -1642,7 +1595,9 @@ export function SessionViewPage() {
         // The item only exists once the walk has answered, so by the time this
         // can be open the data is there; the guard is for the tick where a
         // refetch has emptied it.
-        return scratchpad.data ? <ScratchpadPanel sessionId={id} data={scratchpad.data} /> : null;
+        return scratchpad.data ? (
+          <ScratchpadPanel sessionId={id} data={scratchpad.data} openPath={openFilePath} />
+        ) : null;
       case 'agents':
         return (
           <SubagentsPanel
@@ -2016,7 +1971,7 @@ export function SessionViewPage() {
                   scrollToUuid={searchParams.get(AGENT_MSG_PARAM)}
                   jumpNonce={jumpNonce}
                   running={agentRunning}
-                  onClose={closeAgent}
+                  onClose={closeColumn}
                 />
               </MessageLinkContext>
             </SideColumn>
@@ -2030,7 +1985,7 @@ export function SessionViewPage() {
                 tables={session.requests}
                 mobile={mobile}
                 onOpen={openRequest}
-                onClose={closeRequest}
+                onClose={closeColumn}
                 onGoToMessage={(uuid) => jumpTo('msg', uuid)}
                 onGoToCall={(toolUseId) => jumpTo(TOOL_PARAM, toolUseId)}
               />
@@ -2046,7 +2001,21 @@ export function SessionViewPage() {
                 sessionId={id}
                 base={revisionBase}
                 path={revFileParam}
-                onClose={closeRevisionFile}
+                onClose={closeColumn}
+              />
+            </SideColumn>
+          )}
+          {changedFile && session && (
+            <SideColumn kind="changed" mobile={mobile} width={sideLayout.column} onResizeStart={startColumnResize}>
+              <ChangedFileColumn
+                // Keyed on the file: another one starts at the top of its own
+                // changes rather than wherever the last was scrolled to.
+                key={changedFile}
+                path={changedFile}
+                fileChanges={session.fileChanges}
+                turns={session.turns}
+                onGoToCall={(toolUseId) => jumpTo(TOOL_PARAM, toolUseId)}
+                onClose={closeColumn}
               />
             </SideColumn>
           )}
@@ -2060,7 +2029,7 @@ export function SessionViewPage() {
                 sessionId={id}
                 projectPath={projectPath}
                 fileRef={fileRef}
-                onClose={closeFile}
+                onClose={closeColumn}
               />
             </SideColumn>
           )}
