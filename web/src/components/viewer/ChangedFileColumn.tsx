@@ -184,7 +184,7 @@ export function ChangedFileColumn({
               onShowFile(spotOf(at?.toolUseId ? diffs.get(at.toolUseId) : undefined, change.path), stops.place());
             }}
           />
-          <StepNav at={stops.at} count={n} what="change" onGo={stops.go} />
+          <StepNav at={stops.at} count={n} what="change" onGo={(index) => stops.go(index)} />
           <WrapButton wrap={wrap} onToggle={toggleWrap} scroller={scroller} />
         </ColumnBar>
       )}

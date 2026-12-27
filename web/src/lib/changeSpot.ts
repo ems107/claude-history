@@ -28,9 +28,11 @@ const bare = (line: string) => line.replace(/\r$/, '');
  * that follow one another there may have had one between them.
  */
 export function spotOf(diff: ToolDiff | undefined, path: string): ChangeSpot | null {
-  const hunks = (diff && fileOfDiff(diff, path))?.hunks ?? [];
-  // A file it created is all of it: there is no place in it to go to.
-  if (!diff || diff.newFileLines !== null || hunks.length === 0) return null;
+  const file = diff ? fileOfDiff(diff, path) : null;
+  const hunks = file?.hunks ?? [];
+  // A file it created is all of it: there is no place in it to go to. A Write says
+  // so by its line count, and a Bash command on the file.
+  if (!diff || diff.newFileLines !== null || file?.created || hunks.length === 0) return null;
   const runs: Run[] = [];
   let near = 0;
   for (const h of hunks) {

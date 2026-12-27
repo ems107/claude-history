@@ -196,11 +196,15 @@ export function WrapButton({
 
 /**
  * Where a reader is in a run of things: which one, and the line of it at the top.
- * A line and not a distance, because by the time they come back the column may
- * be another width, or no longer wrap, and every height in it with that.
+ * A line before a distance, because by the time they come back the column may be
+ * another width, or no longer wrap, and every height in it with that. The
+ * distance is for where there is no line of it at the top: a change drawn as the
+ * plain strings of its call, or the last of one with the next already in view.
  */
 export interface StopPlace {
   index: number;
+  /** How far past its start the top of the column is. */
+  offset: number;
   line: { selector: string; y: number } | null;
 }
 
@@ -217,21 +221,21 @@ export function useStops(
   selector: string,
   count: number,
   from: StopPlace | null = null,
-): { at: number; go: (index: number, line?: StopPlace['line']) => void; place: () => StopPlace } {
+): { at: number; go: (index: number, place?: StopPlace) => void; place: () => StopPlace } {
   const [at, setAt] = useState(from?.index ?? 0);
   /** Lets go of the jump that is still settling, if there is one. */
   const jumping = useRef<(() => void) | null>(null);
   const stops = useCallback(() => [...(scroller.current?.querySelectorAll<HTMLElement>(selector) ?? [])], [scroller, selector]);
 
   const go = useCallback(
-    (index: number, line: StopPlace['line'] = null) => {
+    (index: number, place?: StopPlace) => {
       const box = scroller.current;
       const stop = stops()[index];
       if (!box || !stop) return;
       setAt(index);
       jumping.current?.();
-      const target = line && stop.querySelector(line.selector);
-      jumping.current = holdAt(box, target ?? stop, target ? line.y : 0, () => {
+      const line = place?.line && stop.querySelector(place.line.selector);
+      jumping.current = holdAt(box, line ?? stop, line && place?.line ? place.line.y : -(place?.offset ?? 0), () => {
         jumping.current = null;
       });
     },
@@ -266,16 +270,20 @@ export function useStops(
   }, [scroller, stops, count]);
 
   useEffect(() => {
-    if (from) go(from.index, from.line);
+    if (from) go(from.index, from);
   }, []);
 
   const place = useCallback((): StopPlace => {
     const box = scroller.current;
-    const top = box && lineAtTop(box);
-    if (!top || !(top.line instanceof HTMLElement) || !stops()[at]?.contains(top.line)) return { index: at, line: null };
+    const stop = stops()[at];
+    if (!box || !stop) return { index: at, offset: 0, line: null };
+    const offset = box.getBoundingClientRect().top - stop.getBoundingClientRect().top;
+    const top = lineAtTop(box);
+    if (!(top?.line instanceof HTMLElement) || !stop.contains(top.line)) return { index: at, offset, line: null };
     const { hunkIndex, lineIndex } = top.line.dataset;
     return {
       index: at,
+      offset,
       line: { selector: `[data-hunk-index="${String(hunkIndex)}"][data-line-index="${String(lineIndex)}"]`, y: top.y },
     };
   }, [at, scroller, stops]);

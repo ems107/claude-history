@@ -124,7 +124,7 @@ export function RevisionDiffColumn({
       />
       {file && (
         <ColumnBar>
-          <StepNav at={stops.at} count={file.hunks.length} what="change" onGo={stops.go} />
+          <StepNav at={stops.at} count={file.hunks.length} what="change" onGo={(index) => stops.go(index)} />
           {current && base && (
             <span className="min-w-0 truncate font-mono" title={`${current} against ${base}`}>
               {current} ← {base}
