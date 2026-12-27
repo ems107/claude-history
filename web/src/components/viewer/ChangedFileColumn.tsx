@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import { addTallies, type LineTally, tallyOf } from '../../lib/changedFiles.ts';
 import { normalisePath } from '../../lib/fileRefs.ts';
 import { placeLabel, placeOf } from '../../lib/filePlaces.ts';
-import { formatDateTime } from '../../lib/format.ts';
+import { formatDateTime, formatDateTimeShort } from '../../lib/format.ts';
 import { diffsByCall, fileOfDiff, lineEndingChange, toGitFileDiff } from '../../lib/toolDiff.ts';
 import { actionClass, jumpClass } from '../controlClass.ts';
 import { FileDiffBody } from '../git/DiffView.tsx';
@@ -134,7 +134,7 @@ export function ChangedFileColumn({
   const ctx = useFileRefs();
   const key = normalisePath(path);
   const change = useMemo(() => fileChanges.find((f) => normalisePath(f.path) === key) ?? null, [fileChanges, key]);
-  const diffs = useMemo(() => diffsByCall(turns), [turns]);
+  const diffs = diffsByCall(turns);
   const tallies = useMemo(() => (change ? change.edits.map((e) => tallyOf(e, change.path, diffs)) : []), [change, diffs]);
   const place = placeOf(change?.path ?? path, ctx?.projectPath ?? '');
   const first = change?.edits[0]?.timestamp ?? null;
@@ -165,7 +165,7 @@ export function ChangedFileColumn({
       <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-4 py-1.5 text-[11px] text-[var(--text-dim)] max-md:px-3">
         <span className="min-w-0 flex-1">
           {n} change{n === 1 ? '' : 's'}
-          {first && ` · ${formatDateTime(first)}${last && last !== first ? ` → ${formatDateTime(last)}` : ''}`}
+          {first && ` · ${formatDateTimeShort(first)}${last && last !== first ? ` → ${formatDateTimeShort(last)}` : ''}`}
         </span>
         {ctx && change && (
           <FileLink

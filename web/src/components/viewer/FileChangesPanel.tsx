@@ -104,7 +104,7 @@ export function FileChangesPanel({
   onOpen: (path: string) => void;
 }) {
   const project = useFileRefs()?.projectPath ?? '';
-  const diffs = useMemo(() => diffsByCall(turns), [turns]);
+  const diffs = diffsByCall(turns);
   const rows = useMemo(() => changedRows(fileChanges, diffs, project), [fileChanges, diffs, project]);
   const [query, setQuery] = useState('');
   const [order, setOrder] = useState(readOrder);
