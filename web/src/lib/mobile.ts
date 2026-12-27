@@ -640,7 +640,7 @@ export function replaceUnderSheets(replace: () => void): void {
   selfPops++;
   window.addEventListener('popstate', function landed() {
     // Still on a marker: an orphan, being spent.
-    if ((window.history.state as { chSheet?: string } | null)?.chSheet) return;
+    if (onMarker()) return;
     window.removeEventListener('popstate', landed);
     replace();
   });
@@ -656,6 +656,8 @@ export function replaceUnderSheets(replace: () => void): void {
  * took the panel under it as well.
  */
 export function useRouteLayer(active: boolean): void {
+  // At every width: the entry is in the history of a phone turned on its side
+  // too, and there it is a terminal's layer that would be taken for the top.
   useLayoutEffect(() => {
     if (!active) return;
     const entry = { key: '', dismiss: () => {}, rearm: () => {} };
@@ -667,10 +669,25 @@ export function useRouteLayer(active: boolean): void {
   }, [active]);
 }
 
-export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo = false): void {
+/** Whether the entry we are standing on is some layer's marker. */
+export function onMarker(): boolean {
+  return !!(window.history.state as { chSheet?: string } | null)?.chSheet;
+}
+
+/**
+ * `covered`: something this layer is UNDER is up, and it is not a layer of this
+ * hook's. A marker that has not been pushed yet waits until it is gone. Pushed
+ * over what covers it, Back would close the layer nobody can see and leave the
+ * one they are looking at — and a waiting marker is pushed by the next tap,
+ * which is very likely the one on the cover's own ✕.
+ */
+export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo = false, covered = false): void {
   const hasBack = useIsMobile() || wideToo;
   const latest = useRef(onDismiss);
   latest.current = onDismiss;
+  const under = useRef(covered);
+  under.current = covered;
+  const uncovered = useRef(() => {});
   // **A LAYOUT effect, and that is not a detail.** Chrome on Android skips
   // history entries a page pushed without a user gesture — its defence against
   // back-button traps — and a passive `useEffect` runs in a later task, by
@@ -691,6 +708,7 @@ export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo =
       rearm: () => {
         pushed = false;
         onGesture = () => {
+          if (under.current) return;
           stopWaiting();
           setTimeout(() => {
             if (!closed) push();
@@ -717,7 +735,9 @@ export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo =
     // there is pushed outside any gesture's dispatch, and Chrome skips it — so
     // it waits for a gesture it can ride instead, which in practice is the
     // first tap into the terminal. That is what somebody does with a terminal.
-    let onGesture = () => push();
+    let onGesture = () => {
+      if (!under.current) push();
+    };
     const stopWaiting = () => {
       document.removeEventListener('click', onGesture, true);
       document.removeEventListener('keyup', onGesture, true);
@@ -726,11 +746,17 @@ export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo =
       document.addEventListener('click', onGesture, true);
       document.addEventListener('keyup', onGesture, true);
     };
-    if (gestureDepth > 0) push();
+    if (gestureDepth > 0 && !under.current) push();
     else waitForGesture();
+    // The tap that took the cover away counts for this one. Not while an entry
+    // of ours is still being popped: a push would land in the middle of that.
+    uncovered.current = () => {
+      if (gestureDepth > 0 && selfPops === 0) push();
+    };
 
     return () => {
       closed = true;
+      uncovered.current = () => {};
       stopWaiting();
       if (!pushed) return;
       const at = sheetStack.indexOf(entry);
@@ -751,4 +777,7 @@ export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo =
       setTimeout(spendOrphans, 0);
     };
   }, [hasBack, active]);
+  useLayoutEffect(() => {
+    if (!covered) uncovered.current();
+  }, [covered]);
 }

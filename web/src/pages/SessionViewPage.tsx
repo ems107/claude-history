@@ -37,6 +37,7 @@ import { turnActivity } from '../lib/turnActivity.ts';
 import { useInspector } from '../lib/inspector.ts';
 import {
   MOBILE_QUERY,
+  onMarker,
   replaceUnderSheets,
   useBackDismiss,
   useHideOnScroll,
@@ -141,6 +142,10 @@ const COLUMN_OPENERS = COLUMN_PARAMS.filter((p) => p !== AGENT_TOOL_PARAM && p !
 interface ColumnEntry {
   column: true;
 }
+const columnInUrl = (): boolean => {
+  const sp = new URLSearchParams(window.location.search);
+  return COLUMN_OPENERS.some((p) => sp.has(p));
+};
 const columnEntry = (): ColumnEntry | null => {
   const usr = (window.history.state as { usr?: Partial<ColumnEntry> | null } | null)?.usr;
   return usr?.column ? { column: true } : null;
@@ -379,7 +384,10 @@ export function SessionViewPage() {
    * panel that may be covering it already, and Back is how it is left. Written
    * onto the entry underneath, as a desktop's is, the parameter stayed in that
    * entry after the column had been closed: the next Back, meant for the panel,
-   * opened it again. Whatever takes its place in the column keeps its entry.
+   * opened it again. The same goes for any marker we may be standing on, at any
+   * width: a marker is never written over. Whatever takes a column's place keeps
+   * its entry, and so does anything else that rewrites the URL while it is open
+   * (`columnEntry`).
    */
   const setColumn = useCallback(
     (params: Record<string, string | undefined>) =>
@@ -390,8 +398,9 @@ export function SessionViewPage() {
           for (const [p, value] of Object.entries(params)) if (value) sp.set(p, value);
           return sp;
         },
-        !COLUMN_OPENERS.some((p) => new URLSearchParams(window.location.search).has(p)) &&
-          window.matchMedia(MOBILE_QUERY).matches
+        COLUMN_OPENERS.some((p) => params[p]) &&
+          !columnInUrl() &&
+          (onMarker() || window.matchMedia(MOBILE_QUERY).matches)
           ? { state: { column: true } satisfies ColumnEntry }
           : { replace: true, state: columnEntry() },
       ),
@@ -401,10 +410,27 @@ export function SessionViewPage() {
    * The same pop Back would do, where there is an entry of ours to pop. A link
    * straight to a column has none: there it is only taken out of the URL, and
    * Back leaves for wherever the link was.
+   *
+   * Asked twice it closes once. The pop lands a moment later and the column is
+   * drawn a moment longer than that, so a second tap on the ✕ is still a tap on
+   * it — and one pop more is the panel underneath, or the session.
    */
+  const popping = useRef(false);
   const closeColumn = useCallback(() => {
-    if (columnEntry()) void navigate(-1);
-    else setColumn({});
+    if (popping.current || !columnInUrl()) return;
+    // A layer above the column that it does not cover: a terminal beside it.
+    if (onMarker()) {
+      replaceUnderSheets(() => {
+        if (columnInUrl()) setColumn({});
+      });
+      return;
+    }
+    if (!columnEntry()) {
+      setColumn({});
+      return;
+    }
+    popping.current = true;
+    void navigate(-1);
   }, [navigate, setColumn]);
 
   const openAgent = useCallback(
@@ -423,7 +449,7 @@ export function SessionViewPage() {
         else sp.set(AGENTS_PARAM, '1');
         return sp;
       },
-      { replace: true },
+      { replace: true, state: columnEntry() },
     );
   }, [setSearchParams]);
 
@@ -439,7 +465,7 @@ export function SessionViewPage() {
         sp.delete(AGENTS_PARAM);
         return sp;
       },
-      { replace: true },
+      { replace: true, state: columnEntry() },
     );
   }, [setSearchParams]);
 
@@ -472,7 +498,7 @@ export function SessionViewPage() {
             setHighlightTerms(sp, terms);
             return sp;
           },
-          { replace: true },
+          { replace: true, state: columnEntry() },
         );
         setJumpNonce((n) => n + 1);
         setJumps((n) => n + 1);
@@ -611,6 +637,10 @@ export function SessionViewPage() {
       selectMessage(key);
       restoreSpent.current = id;
       if (anchorKey === null || key === anchorKey) return;
+      // The click has already been answered with a new URL — a path in this
+      // message opened its file — and what follows would write over it from
+      // parameters that have not heard of it. The next click retires the anchor.
+      if (window.location.search !== location.search) return;
       setSearchParams(
         (prev) => {
           const sp = new URLSearchParams(prev);
@@ -619,10 +649,10 @@ export function SessionViewPage() {
           setHighlightTerms(sp, []);
           return sp;
         },
-        { replace: true },
+        { replace: true, state: columnEntry() },
       );
     },
-    [anchorKey, id, setSearchParams],
+    [anchorKey, id, location.search, setSearchParams],
   );
   /**
    * The ring this tab was left on, adopted as the conversation opens — and
@@ -1134,9 +1164,14 @@ export function SessionViewPage() {
    * up. Every one of them is a no-op on a desktop, where these are columns and
    * Escape is the way out.
    */
-  useRouteLayer(mobile && columnOpen && !!(location.state as Partial<ColumnEntry> | null)?.column);
-  useBackDismiss(inspector.open !== null, inspector.close);
-  useBackDismiss(finder.isOpen, finder.close);
+  // A pop that has landed, or that took away something else: ready for the next.
+  useEffect(() => {
+    popping.current = false;
+  }, [location.key]);
+  useRouteLayer(columnOpen && !!(location.state as Partial<ColumnEntry> | null)?.column);
+  // Under the column, both of them, on the phone this is about.
+  useBackDismiss(inspector.open !== null, inspector.close, false, columnOpen);
+  useBackDismiss(finder.isOpen, finder.close, false, columnOpen);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
