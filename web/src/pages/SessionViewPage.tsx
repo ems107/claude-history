@@ -16,7 +16,7 @@ import {
 } from '@claude-history/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api } from '../api/client.ts';
 import { useNotifications } from '../api/useNotifications.ts';
 import { useReadMarks } from '../api/useReadMarks.ts';
@@ -42,6 +42,7 @@ import {
   useHideOnScroll,
   useIsMobile,
   useIsTyping,
+  useRouteLayer,
   useTerminalNeedsRoom,
 } from '../lib/mobile.ts';
 import { useColumnWidth, useSideLayout } from '../lib/sideColumns.ts';
@@ -129,6 +130,21 @@ const COLUMN_PARAMS = [
   AGENT_TOOL_PARAM,
   AGENT_MSG_PARAM,
 ];
+/** Which of those put something there; the other two only say where in it. */
+const COLUMN_OPENERS = COLUMN_PARAMS.filter((p) => p !== AGENT_TOOL_PARAM && p !== AGENT_MSG_PARAM);
+
+/**
+ * The router state of an entry this page pushed to open a column on a phone.
+ * What was handed to the router, read back off the entry: `usr` is its name
+ * for it, and the Git tab reads its own the same way.
+ */
+interface ColumnEntry {
+  column: true;
+}
+const columnEntry = (): ColumnEntry | null => {
+  const usr = (window.history.state as { usr?: Partial<ColumnEntry> | null } | null)?.usr;
+  return usr?.column ? { column: true } : null;
+};
 
 /**
  * An address somebody else can open, built from nothing but the anchor: the
@@ -354,7 +370,17 @@ export function SessionViewPage() {
   // effect must fire for the link, not for a re-render.
   const highlight = useMemo(() => parseHighlight(searchParams), [searchParams]);
 
-  /** Puts one thing in the column — or nothing, which closes whatever is there. */
+  const navigate = useNavigate();
+  const location = useLocation();
+  /**
+   * Puts one thing in the column — or nothing, which closes whatever is there.
+   *
+   * **On a phone the first one PUSHES.** It covers the window there, over a
+   * panel that may be covering it already, and Back is how it is left. Written
+   * onto the entry underneath, as a desktop's is, the parameter stayed in that
+   * entry after the column had been closed: the next Back, meant for the panel,
+   * opened it again. Whatever takes its place in the column keeps its entry.
+   */
   const setColumn = useCallback(
     (params: Record<string, string | undefined>) =>
       setSearchParams(
@@ -364,11 +390,22 @@ export function SessionViewPage() {
           for (const [p, value] of Object.entries(params)) if (value) sp.set(p, value);
           return sp;
         },
-        { replace: true },
+        !COLUMN_OPENERS.some((p) => new URLSearchParams(window.location.search).has(p)) &&
+          window.matchMedia(MOBILE_QUERY).matches
+          ? { state: { column: true } satisfies ColumnEntry }
+          : { replace: true, state: columnEntry() },
       ),
     [setSearchParams],
   );
-  const closeColumn = useCallback(() => setColumn({}), [setColumn]);
+  /**
+   * The same pop Back would do, where there is an entry of ours to pop. A link
+   * straight to a column has none: there it is only taken out of the URL, and
+   * Back leaves for wherever the link was.
+   */
+  const closeColumn = useCallback(() => {
+    if (columnEntry()) void navigate(-1);
+    else setColumn({});
+  }, [navigate, setColumn]);
 
   const openAgent = useCallback(
     (aid: string, anchor?: { tool?: string; msg?: string }) => {
@@ -1031,6 +1068,12 @@ export function SessionViewPage() {
   // `inspector` is a new object whenever a count in the rail moves.
   const showPanel = useRef(inspector.show);
   showPanel.current = inspector.show;
+  // A link to one file of a review, or a reload of it: the base is the panel's to
+  // work out, so without the panel the column could only ask for one. Asked of
+  // how the page was arrived at, and not again when that changes.
+  useEffect(() => {
+    if (revFileParam && revisionBase === null) showPanel.current('revision');
+  }, [id]);
   const openShell = shells.open;
   const runCode = useCallback<RunCode>(
     (block) => {
@@ -1081,8 +1124,6 @@ export function SessionViewPage() {
       ? { close: () => (agentListOpen ? undefined : closeInspector()) }
       : null;
 
-  const navigate = useNavigate();
-
   /**
    * Android's Back, on the things Escape unwinds.
    *
@@ -1093,11 +1134,7 @@ export function SessionViewPage() {
    * up. Every one of them is a no-op on a desktop, where these are columns and
    * Escape is the way out.
    */
-  useBackDismiss(!!fileRef, closeColumn);
-  useBackDismiss(!!agentId, closeColumn);
-  useBackDismiss(!!requestId, closeColumn);
-  useBackDismiss(!!revFileParam, closeColumn);
-  useBackDismiss(!!changedFile, closeColumn);
+  useRouteLayer(mobile && columnOpen && !!(location.state as Partial<ColumnEntry> | null)?.column);
   useBackDismiss(inspector.open !== null, inspector.close);
   useBackDismiss(finder.isOpen, finder.close);
 
@@ -1506,6 +1543,8 @@ export function SessionViewPage() {
    * because there is one place it can go now — and a panel with nothing to show
    * cannot be reached at all: the rail only offers the ones this session has.
    */
+  // The file panels are keyed on the session: this page is reused from one to
+  // the next, and a filter or a fold of the last would arrive in this one.
   const panel = (() => {
     switch (inspector.open) {
       case 'tokens':
@@ -1536,10 +1575,11 @@ export function SessionViewPage() {
           />
         );
       case 'files':
-        return <FilesPanel sessionId={id} root={filesRoot.data ?? null} openPath={openFilePath} />;
+        return <FilesPanel key={id} sessionId={id} root={filesRoot.data ?? null} openPath={openFilePath} />;
       case 'revision':
         return (
           <RevisionPanel
+            key={id}
             sessionId={id}
             base={revisionBase}
             onBase={setRevisionBase}
@@ -1551,6 +1591,7 @@ export function SessionViewPage() {
       case 'changed':
         return (
           <FileChangesPanel
+            key={id}
             sessionId={id}
             fileChanges={session.fileChanges}
             turns={session.turns}
@@ -1562,6 +1603,7 @@ export function SessionViewPage() {
       case 'sent':
         return (
           <SessionFilesPanel
+            key={id}
             sessionId={id}
             files={sessionFiles}
             openPath={openFilePath}
@@ -1572,6 +1614,7 @@ export function SessionViewPage() {
       case 'mentioned':
         return (
           <MentionedFilesPanel
+            key={id}
             sessionId={id}
             openPath={openFilePath}
             data={mentioned}
@@ -1596,7 +1639,7 @@ export function SessionViewPage() {
         // can be open the data is there; the guard is for the tick where a
         // refetch has emptied it.
         return scratchpad.data ? (
-          <ScratchpadPanel sessionId={id} data={scratchpad.data} openPath={openFilePath} />
+          <ScratchpadPanel key={id} sessionId={id} data={scratchpad.data} openPath={openFilePath} />
         ) : null;
       case 'agents':
         return (
@@ -1611,7 +1654,7 @@ export function SessionViewPage() {
       case 'mcp':
         return <McpPanel sessionId={id} mcp={session.mcp} onGoToMessage={(uuid) => jumpTo('msg', uuid)} />;
       case 'loaded':
-        return <LoadedPanel sessionId={id} projectPath={projectPath} />;
+        return <LoadedPanel key={id} sessionId={id} projectPath={projectPath} />;
       case 'requests':
         return (
           <RequestsPanel

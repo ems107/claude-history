@@ -3,16 +3,18 @@ import { type FileRef, normalisePath, parseFileRef } from '../../lib/fileRefs.ts
 import { pathMatches, placeLabel, placeOf } from '../../lib/filePlaces.ts';
 import { formatBytes, formatDateTime } from '../../lib/format.ts';
 import { mentionTerms, type MentionedFiles, type MentionRow } from '../../lib/mentionedFiles.ts';
-import { useRememberedSet } from '../../lib/remembered.ts';
+import { useRemembered, useRememberedSet } from '../../lib/remembered.ts';
 import { useFileRefs } from './FileRefContext.ts';
 import { FileRow, JumpButton, ListBar, NoMatch, PanelNote, RowsHeading } from './fileRows.tsx';
 
 function MentionRowView({
+  sessionId,
   row,
   projectPath,
   active,
   onGoToMessage,
 }: {
+  sessionId: string;
   row: MentionRow;
   projectPath: string;
   active: boolean;
@@ -29,10 +31,11 @@ function MentionRowView({
    * file named in four answers opened on 168 matches, 143 of them inside tool
    * calls. Four namings are four presses here.
    *
-   * Local to the row, so closing the panel starts again at the first — less
-   * surprising than a cursor that remembers a walk from ten minutes ago.
+   * Remembered past the row, because on a phone each press closes the panel:
+   * kept in it, the walk began again at the first every time and the second was
+   * out of reach.
    */
-  const [next, setNext] = useState(0);
+  const [next, setNext] = useRemembered(`mention:${sessionId}:${row.resolved}`, 0);
   // Resolved, and with the line the sentence pointed at: the panel opens where
   // the answer was looking, which a bare path would lose.
   const ref: FileRef = { path: row.resolved, kind: 'absolute', ...(row.line === null ? {} : { line: row.line }) };
@@ -162,6 +165,7 @@ export function MentionedFilesPanel({
                 g.rows.map((row) => (
                   <MentionRowView
                     key={row.resolved}
+                    sessionId={sessionId}
                     row={row}
                     projectPath={projectPath}
                     active={normalisePath(row.resolved) === openPath}

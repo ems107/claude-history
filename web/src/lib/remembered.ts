@@ -7,6 +7,9 @@ import { useCallback, useState } from 'react';
  * somebody has walked four folders into would come back shut. In memory and not
  * in `localStorage`: which folders were open is a place in what you are doing,
  * not a preference.
+ *
+ * `key` is read once, as `useState`'s own argument is: whoever draws the
+ * component keys it on whatever `key` is made of.
  */
 const kept = new Map<string, unknown>();
 

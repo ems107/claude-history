@@ -16,6 +16,7 @@ import { normalisePath, refBasename } from '../../lib/fileRefs.ts';
 import { formatDateTime } from '../../lib/format.ts';
 import { lineDiff } from '../../lib/lineDiff.ts';
 import { toGitFileDiff } from '../../lib/toolDiff.ts';
+import { useRemembered } from '../../lib/remembered.ts';
 import { jumpClass } from '../controlClass.ts';
 import { Fold } from '../Fold.tsx';
 import { FoldHeader } from '../FoldHeader.tsx';
@@ -120,7 +121,8 @@ function Withdrawn({ when }: { when: string | null }) {
  */
 function PlacesButton({ places, label, title }: { places: LoadedUse[]; label: (at: number, of: number) => string; title: string }) {
   const conversation = useSubagents();
-  const [next, setNext] = useState(0);
+  // Past the panel, which a phone closes on every press — `MentionRowView`'s reason.
+  const [next, setNext] = useRemembered(`uses:${places[0]?.toolUseId ?? places[0]?.uuid ?? ''}`, 0);
   if (!conversation) return null;
   const drawn = places.filter(({ toolUseId, uuid }) =>
     toolUseId !== null ? conversation.hasCall(toolUseId) : uuid !== null && conversation.hasMessage(uuid),
@@ -134,7 +136,7 @@ function PlacesButton({ places, label, title }: { places: LoadedUse[]; label: (a
       onClick={() => {
         if (toolUseId !== null) conversation.goToCall(toolUseId);
         else if (uuid !== null) conversation.goToMessage(uuid);
-        setNext(at + 1);
+        setNext(() => at + 1);
       }}
       title={title}
       className={jumpClass}

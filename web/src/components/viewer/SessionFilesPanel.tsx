@@ -3,11 +3,12 @@ import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { api } from '../../api/client.ts';
 import { type FileRef, normalisePath } from '../../lib/fileRefs.ts';
-import { pathMatches } from '../../lib/filePlaces.ts';
+import { pathMatches, placeLabel, placeOf } from '../../lib/filePlaces.ts';
 import { formatBytes, formatDateTime, formatDateTimeShort } from '../../lib/format.ts';
 import { useRememberedSet } from '../../lib/remembered.ts';
 import { sessionFilePaths, type SessionFileKind, type SessionFileRow, type SessionFiles } from '../../lib/sessionFiles.ts';
 import { Chip } from './Chip.tsx';
+import { useFileRefs } from './FileRefContext.ts';
 import { FileRow, JumpButton, ListBar, NoMatch, PanelNote, RowsHeading } from './fileRows.tsx';
 
 /** Later than the row's own clock by more than a rounding error. */
@@ -16,7 +17,7 @@ const REWRITE_SLACK_MS = 2000;
 /**
  * What the disk says about a file, and it is silent about the ordinary answer.
  *
- * A row says `changed since` or `no longer on disk`; one that is still there as
+ * A row says `changed since` or `gone`; one that is still there as
  * it was sent says nothing, because that is what somebody opening the list
  * expects. Both halves are in words and in the dim colour rather than as an
  * amber chip: what a session hands over lives in its temp scratchpad, which
@@ -55,7 +56,7 @@ const STATE_WORDS: Record<DiskState['state'], string | null> = {
   unknown: null,
   there: null,
   changed: 'changed since',
-  gone: 'no longer on disk',
+  gone: 'gone',
   unreadable: 'cannot be read',
 };
 
@@ -76,6 +77,8 @@ function byDelivery(rows: SessionFileRow[]): SessionFileRow[][] {
 
 interface Shared {
   stateOf: (row: SessionFileRow) => DiskState;
+  /** Which folder, for a row standing alone or one whose name another row has too. */
+  folderOf: (row: SessionFileRow, alone: boolean) => string | undefined;
   openPath: string | null;
   onGoToCall: (toolUseId: string) => void;
   onGoToMessage: (uuid: string) => void;
@@ -106,7 +109,7 @@ function Jump({ row, onGoToCall, onGoToMessage }: { row: SessionFileRow } & Pick
 }
 
 function Row({ row, alone, quietGone, ...shared }: { row: SessionFileRow; alone: boolean; quietGone: boolean } & Shared) {
-  const { stateOf, openPath } = shared;
+  const { stateOf, folderOf, openPath } = shared;
   const disk = stateOf(row);
   const words = disk.state === 'gone' && quietGone ? null : STATE_WORDS[disk.state];
   // BUILT, not parsed: the call wrote a whole path, so every character is in it.
@@ -122,6 +125,7 @@ function Row({ row, alone, quietGone, ...shared }: { row: SessionFileRow; alone:
       title={[row.path, row.timestamp && `First handed over ${formatDateTime(row.timestamp)}`, row.mediaType, disk.detail]
         .filter(Boolean)
         .join('\n')}
+      dir={folderOf(row, alone)}
       facts={facts}
       note={alone ? row.note : null}
       marks={
@@ -221,6 +225,7 @@ export function SessionFilesPanel({
   onGoToCall: (toolUseId: string) => void;
   onGoToMessage: (uuid: string) => void;
 }) {
+  const projectPath = useFileRefs()?.projectPath ?? '';
   const [query, setQuery] = useState('');
   const [shut, toggle] = useRememberedSet(`sent:${sessionId}`);
   const paths = sessionFilePaths(files);
@@ -241,7 +246,11 @@ export function SessionFilesPanel({
   const asked = query.trim();
   const matches = (row: SessionFileRow) => !asked || pathMatches(`${row.path} ${row.note ?? ''}`, asked);
   const sections = SECTIONS.map((s) => ({ ...s, rows: s.of(files).filter(matches) })).filter((s) => s.rows.length > 0);
+  const named = new Map<string, number>();
+  for (const { rows } of sections) for (const r of rows) named.set(r.name, (named.get(r.name) ?? 0) + 1);
   const shared: Shared = {
+    folderOf: (row, alone) =>
+      alone || (named.get(row.name) ?? 0) > 1 ? placeLabel(placeOf(row.path, projectPath)) : undefined,
     stateOf: (row) => diskState(row, stats.get(row.key)),
     openPath,
     onGoToCall,
@@ -266,8 +275,8 @@ export function SessionFilesPanel({
         })}
         {sections.length === 0 && <NoMatch query={asked} />}
         <PanelNote>
-          Sizes are as sent. Most of these live in a temp folder that Windows sweeps, so one that is no longer on disk is
-          an ordinary end rather than a failure.
+          Sizes are as sent. Most of these live in a temp folder that Windows sweeps, so one that is gone from the disk
+          is an ordinary end rather than a failure.
         </PanelNote>
       </div>
     </>

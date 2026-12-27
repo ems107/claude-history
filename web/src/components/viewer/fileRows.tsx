@@ -323,7 +323,9 @@ export function ListBar<T extends string>({
   arrange?: { value: T; options: { key: T; label: string; title: string }[]; onChange: (key: T) => void };
   right?: ReactNode;
 }) {
-  const filter = total >= FILTER_FROM;
+  // Kept while it holds anything, or a list that shrank would stay filtered by
+  // a box that is no longer there to clear.
+  const filter = total >= FILTER_FROM || query !== '';
   if (!filter && !arrange && !right) return null;
   return (
     <div className={BAR}>

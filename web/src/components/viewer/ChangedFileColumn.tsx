@@ -1,6 +1,6 @@
 import type { FileChange, ToolDiff, Turn } from '@claude-history/shared';
 import { useMemo } from 'react';
-import { addTallies, type LineTally, tallyOf } from '../../lib/changedFiles.ts';
+import { addTallies, creates, type LineTally, tallyOf } from '../../lib/changedFiles.ts';
 import { normalisePath } from '../../lib/fileRefs.ts';
 import { placeLabel, placeOf } from '../../lib/filePlaces.ts';
 import { formatDateTime, formatDateTimeShort } from '../../lib/format.ts';
@@ -58,7 +58,7 @@ function EditBlock({
           {edit.tool}
         </span>
         {edit.timestamp && <span>{formatDateTime(edit.timestamp)}</span>}
-        {edit.created && <span className="text-emerald-400">created</span>}
+        {creates(edit, diff) && <span className="text-emerald-400">created</span>}
         {edit.deleted && <span className="text-red-400">deleted</span>}
         {endings && <span>line endings → {endings}</span>}
         {edit.truncated && !git && <span className="text-amber-400">truncated</span>}
@@ -87,12 +87,12 @@ function EditBlock({
       ) : (
         <>
           {edit.oldString !== null && (
-            <pre className="border-b border-[var(--border)] bg-red-500/5 p-2 text-xs whitespace-pre-wrap text-red-200/90">
+            <pre className="border-b border-[var(--border)] bg-red-500/5 p-2 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-red-200/90">
               {edit.oldString}
             </pre>
           )}
           {edit.newString !== null && (
-            <pre className="bg-emerald-500/5 p-2 text-xs whitespace-pre-wrap text-emerald-200/90">
+            <pre className="bg-emerald-500/5 p-2 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-emerald-200/90">
               {edit.newString}
             </pre>
           )}

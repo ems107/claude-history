@@ -29,6 +29,14 @@ export interface ChangedFileRow {
   last: string | null;
 }
 
+/**
+ * Whether a change made the file. A Bash entry says so itself; a Write says it on
+ * its call, by having a line count in the place of a patch.
+ */
+export function creates(edit: FileChange['edits'][number], diff: ToolDiff | undefined): boolean {
+  return edit.created || (diff?.newFileLines ?? null) !== null;
+}
+
 /** The lines one change added and removed, off the diff its call recorded. */
 export function tallyOf(edit: FileChange['edits'][number], path: string, diffs: Map<string, ToolDiff>): LineTally {
   const diff = edit.toolUseId ? diffs.get(edit.toolUseId) : undefined;
@@ -64,7 +72,7 @@ export function changedRows(changes: FileChange[], diffs: Map<string, ToolDiff>,
     key: normalisePath(change.path),
     place: placeOf(change.path, projectPath),
     tally: addTallies(change.edits.map((e) => tallyOf(e, change.path, diffs))),
-    created: change.edits[0]?.created ?? false,
+    created: !!change.edits[0] && creates(change.edits[0], diffs.get(change.edits[0].toolUseId ?? '')),
     deleted: change.edits.at(-1)?.deleted ?? false,
     first: change.edits[0]?.timestamp ?? null,
     last: change.edits.at(-1)?.timestamp ?? null,

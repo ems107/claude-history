@@ -647,6 +647,26 @@ export function replaceUnderSheets(replace: () => void): void {
   window.history.go(-layers.length);
 }
 
+/**
+ * A layer whose openness is in the URL, and which PUSHED the entry it is on.
+ *
+ * It needs no marker: Back pops that entry and the router closes the layer. But
+ * it does have to be counted, because every press of Back closes the top of the
+ * stack — and with this one missing from it, the press that took a file away
+ * took the panel under it as well.
+ */
+export function useRouteLayer(active: boolean): void {
+  useLayoutEffect(() => {
+    if (!active) return;
+    const entry = { key: '', dismiss: () => {}, rearm: () => {} };
+    sheetStack.push(entry);
+    return () => {
+      const at = sheetStack.indexOf(entry);
+      if (at !== -1) sheetStack.splice(at, 1);
+    };
+  }, [active]);
+}
+
 export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo = false): void {
   const hasBack = useIsMobile() || wideToo;
   const latest = useRef(onDismiss);

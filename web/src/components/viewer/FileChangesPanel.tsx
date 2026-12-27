@@ -146,7 +146,8 @@ export function FileChangesPanel({
       />
       <div className="px-2 py-2">
         {sections.map((s) => {
-          const open = !shut.has(s.kind);
+          // With no heading there is nothing to unfold it with.
+          const open = !headed || !shut.has(s.kind);
           return (
             <div key={s.kind}>
               {headed && (
