@@ -141,6 +141,8 @@ const COLUMN_OPENERS = COLUMN_PARAMS.filter((p) => p !== AGENT_TOOL_PARAM && p !
  */
 interface ColumnEntry {
   column: true;
+  /** The querystring of the entry under it, which has no column in it. */
+  over: string;
 }
 const columnInUrl = (): boolean => {
   const sp = new URLSearchParams(window.location.search);
@@ -148,7 +150,13 @@ const columnInUrl = (): boolean => {
 };
 const columnEntry = (): ColumnEntry | null => {
   const usr = (window.history.state as { usr?: Partial<ColumnEntry> | null } | null)?.usr;
-  return usr?.column ? { column: true } : null;
+  return usr?.column ? { column: true, over: usr.over ?? '' } : null;
+};
+/** The page as it is now with nothing in the column. */
+const withoutColumn = (): string => {
+  const sp = new URLSearchParams(window.location.search);
+  for (const p of COLUMN_PARAMS) sp.delete(p);
+  return sp.toString();
 };
 
 /**
@@ -378,7 +386,7 @@ export function SessionViewPage() {
   const navigate = useNavigate();
   const location = useLocation();
   /**
-   * Puts one thing in the column — or nothing, which closes whatever is there.
+   * Puts one thing in the column, in the place of whatever is there.
    *
    * **On a phone the first one PUSHES.** It covers the window there, over a
    * panel that may be covering it already, and Back is how it is left. Written
@@ -398,18 +406,23 @@ export function SessionViewPage() {
           for (const [p, value] of Object.entries(params)) if (value) sp.set(p, value);
           return sp;
         },
-        COLUMN_OPENERS.some((p) => params[p]) &&
-          !columnInUrl() &&
+        !columnInUrl() &&
           (onMarker() || window.matchMedia(MOBILE_QUERY).matches)
-          ? { state: { column: true } satisfies ColumnEntry }
+          ? { state: { column: true, over: withoutColumn() } satisfies ColumnEntry }
           : { replace: true, state: columnEntry() },
       ),
     [setSearchParams],
   );
   /**
-   * The same pop Back would do, where there is an entry of ours to pop. A link
-   * straight to a column has none: there it is only taken out of the URL, and
-   * Back leaves for wherever the link was.
+   * The same pop Back would do, where the entry is ours and the one under it is
+   * still the page as it is. It may not be: beside the conversation, in a window
+   * made wide, everything else goes on writing the URL while the column is open,
+   * and popping would bring back a panel or a message already left. Then the
+   * column is taken out of the URL where it stands. So is one that a link opened,
+   * which has no entry of ours: Back leaves for wherever the link was.
+   *
+   * A marker on top is a layer the column does not cover, a terminal beside it.
+   * It comes off first and goes back on after, by the same tap.
    *
    * Asked twice it closes once. The pop lands a moment later and the column is
    * drawn a moment longer than that, so a second tap on the ✕ is still a tap on
@@ -418,20 +431,15 @@ export function SessionViewPage() {
   const popping = useRef(false);
   const closeColumn = useCallback(() => {
     if (popping.current || !columnInUrl()) return;
-    // A layer above the column that it does not cover: a terminal beside it.
-    if (onMarker()) {
-      replaceUnderSheets(() => {
-        if (columnInUrl()) setColumn({});
-      });
-      return;
-    }
-    if (!columnEntry()) {
-      setColumn({});
-      return;
-    }
     popping.current = true;
-    void navigate(-1);
-  }, [navigate, setColumn]);
+    const page = withoutColumn();
+    const write = () => {
+      if (new URLSearchParams(window.location.search).toString() !== page) setSearchParams(page, { replace: true });
+    };
+    if (onMarker()) replaceUnderSheets(write, true);
+    else if (columnEntry()?.over === page) void navigate(-1);
+    else write();
+  }, [navigate, setSearchParams]);
 
   const openAgent = useCallback(
     (aid: string, anchor?: { tool?: string; msg?: string }) => {
@@ -1164,7 +1172,7 @@ export function SessionViewPage() {
    * up. Every one of them is a no-op on a desktop, where these are columns and
    * Escape is the way out.
    */
-  // A pop that has landed, or that took away something else: ready for the next.
+  // Whatever closing it did has landed.
   useEffect(() => {
     popping.current = false;
   }, [location.key]);

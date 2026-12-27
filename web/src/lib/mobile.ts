@@ -513,7 +513,7 @@ export function useIsTyping(): boolean {
  * Module scope rather than a context: there is one history object, so there is
  * one stack, and a provider would only be a way of accidentally having two.
  */
-const sheetStack: Array<{ key: string; dismiss: () => void; rearm: () => void }> = [];
+const sheetStack: Array<{ key: string; dismiss: () => void; rearm: () => void; owe: () => void }> = [];
 
 /**
  * Are we inside the task of a user gesture right now?
@@ -620,6 +620,21 @@ function popTopSheet() {
   if (selfPops > 0) selfPops--;
   else sheetStack.pop()?.dismiss();
   spendOrphans();
+  payOwed();
+}
+
+/**
+ * Markers a tap has already paid for, that could not be pushed there and then:
+ * a pop of ours was still on its way, and a push would have landed in the middle
+ * of it. Pushed when it lands, if the tap still counts by then; if not, each
+ * layer is waiting for the next one anyway.
+ */
+const owed = new Set<() => void>();
+function payOwed() {
+  if (selfPops > 0) return;
+  const pushes = [...owed];
+  owed.clear();
+  if (gestureDepth > 0) for (const push of pushes) push();
 }
 
 /**
@@ -629,8 +644,11 @@ function popTopSheet() {
  * its marker: the page underneath would survive, and Back would go to it. So the
  * markers come off first, and the replace waits for that to land. A layer of the
  * app's own outlives the page, and gets another marker on the next gesture.
+ *
+ * `staying`: the page is the same one after it, and so are the layers, so they
+ * get their markers back from the tap that asked for this.
  */
-export function replaceUnderSheets(replace: () => void): void {
+export function replaceUnderSheets(replace: () => void, staying = false): void {
   const layers = sheetStack.splice(0);
   if (layers.length === 0) {
     replace();
@@ -643,6 +661,9 @@ export function replaceUnderSheets(replace: () => void): void {
     if (onMarker()) return;
     window.removeEventListener('popstate', landed);
     replace();
+    if (!staying) return;
+    for (const layer of layers) layer.owe();
+    payOwed();
   });
   window.history.go(-layers.length);
 }
@@ -660,7 +681,7 @@ export function useRouteLayer(active: boolean): void {
   // too, and there it is a terminal's layer that would be taken for the top.
   useLayoutEffect(() => {
     if (!active) return;
-    const entry = { key: '', dismiss: () => {}, rearm: () => {} };
+    const entry = { key: '', dismiss: () => {}, rearm: () => {}, owe: () => {} };
     sheetStack.push(entry);
     return () => {
       const at = sheetStack.indexOf(entry);
@@ -716,6 +737,7 @@ export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo =
         };
         waitForGesture();
       },
+      owe: () => owed.add(pushOwed),
     };
     let pushed = false;
     let closed = false;
@@ -727,6 +749,10 @@ export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo =
       window.history.pushState({ ...under, chSheet: key }, '');
       sheetStack.push(entry);
       stopWaiting();
+    };
+
+    const pushOwed = () => {
+      if (!closed && !under.current) push();
     };
 
     // **Some layers do not open on a tap**, and those are the ones that made
@@ -748,14 +774,15 @@ export function useBackDismiss(active: boolean, onDismiss: () => void, wideToo =
     };
     if (gestureDepth > 0 && !under.current) push();
     else waitForGesture();
-    // The tap that took the cover away counts for this one. Not while an entry
-    // of ours is still being popped: a push would land in the middle of that.
+    // The tap that took the cover away counts for this one.
     uncovered.current = () => {
-      if (gestureDepth > 0 && selfPops === 0) push();
+      entry.owe();
+      payOwed();
     };
 
     return () => {
       closed = true;
+      owed.delete(pushOwed);
       uncovered.current = () => {};
       stopWaiting();
       if (!pushed) return;
