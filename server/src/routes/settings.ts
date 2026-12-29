@@ -1,6 +1,6 @@
 import type { AppSettings, UsageResponse, UsageTrigger } from '@claude-history/shared';
 import { activeSessionsRefusal, USAGE_TRIGGERS } from '@claude-history/shared';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +10,7 @@ import { createLogger } from '../core/logger.ts';
 import type { ReadCause } from '../core/usage.ts';
 import { busyWith, refuseWhileActive } from '../util/appSessions.ts';
 import { refuseWhileGitBusy } from '../util/gitBusy.ts';
+import { openInExplorer } from '../util/launcher.ts';
 import { APP_VERSION } from '../version.ts';
 
 const log = createLogger('server');
@@ -128,14 +129,14 @@ export function registerSettingsRoutes(app: FastifyInstance, ctx: AppContext): v
 
   app.post('/api/open-data-folder', async () => {
     // The cache dir may not exist yet; its parent (our data folder) always does.
-    spawn('explorer.exe', [path.dirname(ctx.config.cacheDir)], { detached: true, stdio: 'ignore' }).unref();
+    await openInExplorer(path.dirname(ctx.config.cacheDir));
     return { ok: true };
   });
 
   app.post('/api/open-install-folder', async (_request, reply) => {
     const root = ctx.updates.install?.root;
     if (!root) return reply.code(400).send({ error: 'This instance is not a managed install (source or portable).' });
-    spawn('explorer.exe', [root], { detached: true, stdio: 'ignore' }).unref();
+    await openInExplorer(root);
     return { ok: true };
   });
 

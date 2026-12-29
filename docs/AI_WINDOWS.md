@@ -6,6 +6,7 @@
 
 - **Never get a path out of a console tool's stdout** — resolve executables in Node.
 - **Ask the DIRECTORY, not the file, whether an exe is there.**
+- **Every Explorer launch goes through `launchExplorer`** — spawned straight from the server it opens behind the other windows.
 - **Treat `EPERM` from `process.kill(pid, 0)` as "alive".**
 - Absolute datetimes in the UI are always `dd/MM/yyyy HH:mm:ss` (local time), usually paired with a relative time.
 
@@ -29,6 +30,10 @@
 ## Explorer
 
 **`explorer /select,<path>` needs `windowsVerbatimArguments`.** Explorer wants the switch OUTSIDE the quotes (`/select,"C:\a b\c.ts"`), and Node quotes any argument containing a space, which produces `"/select,C:\a b\c.ts"` — an argument Explorer does not recognise at all, so it silently opens Documents and the bug reads as ours. `revealInExplorer` writes that command line itself and falls back to opening the plain folder, answering `selected: false` so no button can claim a selection that did not happen (verified through `Shell.Application`: right folder, right file selected, on a path with three spaces in it).
+
+**Explorer started by the server opens BEHIND the other windows, unless something with the right to the foreground starts it.** Windows gives that right to whoever received or sent the last input, and passes it on to the processes they start; a server with no window never has it. So `launchExplorer` starts Explorer from a hidden PowerShell that first sends an EMPTY mouse event (`mouse_event(0,0,0,0,0)`: no movement, no button), and the right travels with the launch — focus included, and it survives the mouse moving meanwhile. `AllowSetForegroundWindow` on its own changes nothing: it can only hand over a right the caller has. It costs about a second against half of one, and if PowerShell cannot run the script Explorer is spawned directly, behind but open.
+
+**Measuring this is easy to get wrong**: a process started from a terminal, or only just started, has the right already, so a plain `spawn` looks fixed from there. Test through the running server, with the browser in front and input sent just before (check 21).
 
 ## Asking Windows for a folder
 

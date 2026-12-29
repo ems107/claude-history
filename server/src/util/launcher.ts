@@ -243,6 +243,95 @@ export function findShell(): string {
 }
 
 /**
+ * Run a PowerShell script with no window of its own, and answer how it ended.
+ *
+ * A temp `.ps1` run with `-File`, never a `-Command` one-liner (why:
+ * docs/AI_WINDOWS.md). Whatever varies goes in `env`, so a path with a quote or
+ * a `$` in it can never become part of the script.
+ */
+async function runHiddenScript(
+  script: string,
+  env: Record<string, string>,
+  opts: { timeoutMs: number; timeoutError: string; sta?: boolean },
+): Promise<{ code: number | null; stderr: string }> {
+  const file = path.join(os.tmpdir(), `claude-history-${randomUUID()}.ps1`);
+  try {
+    fs.writeFileSync(file, script, 'utf8');
+    return await new Promise((resolve, reject) => {
+      const args = ['-NoProfile', ...(opts.sta ? ['-STA'] : []), '-ExecutionPolicy', 'Bypass', '-File', file];
+      const child = spawn(findShell(), args, {
+        stdio: ['ignore', 'ignore', 'pipe'],
+        windowsHide: true,
+        env: { ...cleanEnv(), ...env },
+      });
+      let stderr = '';
+      child.stderr?.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString();
+      });
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error(opts.timeoutError));
+      }, opts.timeoutMs);
+      timer.unref();
+      child.once('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.once('exit', (code) => {
+        clearTimeout(timer);
+        resolve({ code, stderr: stderr.trim() });
+      });
+    });
+  } finally {
+    try {
+      fs.rmSync(file, { force: true });
+    } catch {
+      // nothing to clean up
+    }
+  }
+}
+
+/** Past this, the window opens behind the others rather than not at all. */
+const EXPLORER_TIMEOUT_MS = 10_000;
+
+/**
+ * Explorer, launched by a process that may take the foreground.
+ *
+ * The mouse event is empty — no movement, no button — and is the whole point:
+ * Windows lets the process that sent the last input take the foreground, and
+ * that right passes on to the Explorer it starts.
+ */
+const EXPLORER_SCRIPT = `$ErrorActionPreference = 'Stop'
+Add-Type -Name Win -Namespace ChOpen -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);'
+[ChOpen.Win]::mouse_event(0, 0, 0, 0, [System.UIntPtr]::Zero)
+Start-Process explorer.exe -ArgumentList $env:CH_EXPLORER_ARGS
+`;
+
+/**
+ * Every Explorer window this app opens, in front of the others and focused.
+ *
+ * Spawned straight from here it opens BEHIND them: this server has no window
+ * and never receives input, so it has no foreground right to hand on. `args` is
+ * the command line exactly as Explorer will read it, quotes included.
+ */
+async function launchExplorer(args: string): Promise<void> {
+  let why: string;
+  try {
+    const { code, stderr } = await runHiddenScript(
+      EXPLORER_SCRIPT,
+      { CH_EXPLORER_ARGS: args },
+      { timeoutMs: EXPLORER_TIMEOUT_MS, timeoutError: 'the launch script did not finish' },
+    );
+    if (code === 0) return;
+    why = stderr || `exit code ${code}`;
+  } catch (err) {
+    why = String(err);
+  }
+  log.warn(`Explorer may open behind the other windows: ${why.slice(0, 500)}`);
+  await trySpawn('explorer.exe', [args], { windowsVerbatimArguments: true });
+}
+
+/**
  * Open a terminal in `cwd` running `claude --resume <sessionId>`.
  * Preferred: Windows Terminal (wt) hosting pwsh. Fallback: a classic console
  * window hosting pwsh. `-NoExit` keeps the shell open after claude exits so
@@ -251,7 +340,7 @@ export function findShell(): string {
  */
 /** Open Windows Explorer at the project folder. */
 export async function openInExplorer(cwd: string): Promise<void> {
-  await trySpawn('explorer.exe', [cwd]);
+  await launchExplorer(`"${cwd}"`);
 }
 
 /** Open VS Code at the project folder (`code` is a .cmd shim — go through cmd). */
@@ -289,7 +378,7 @@ export async function launchShell(cwd: string): Promise<{ method: 'wt' | 'cmd' }
  * no empty-title argument, and it is already how this app opens a folder.
  */
 export async function openFile(file: string): Promise<void> {
-  await trySpawn('explorer.exe', [file]);
+  await launchExplorer(`"${file}"`);
 }
 
 /**
@@ -301,14 +390,14 @@ export async function openFile(file: string): Promise<void> {
  * OUTSIDE the quotes, and Node quotes any argument containing a space — which
  * turns `/select,C:\a b\c.ts` into `"/select,C:\a b\c.ts"`, an argument Explorer
  * does not recognise at all, so it opens Documents and looks like a bug in us.
- * `windowsVerbatimArguments` is the only way to write that command line
- * ourselves; the quotes around the path are added here on purpose. (The same
- * trap is documented in routes/retention.ts, which sidesteps it by opening the
- * folder — this is the version that does not have to.)
+ * Hence a command line written here, quotes and all, which `launchExplorer`
+ * passes on untouched. (The same trap is documented in routes/retention.ts,
+ * which sidesteps it by opening the folder — this is the version that does not
+ * have to.)
  */
 export async function revealInExplorer(file: string): Promise<boolean> {
   try {
-    await trySpawn('explorer.exe', [`/select,"${file}"`], { windowsVerbatimArguments: true });
+    await launchExplorer(`/select,"${file}"`);
     return true;
   } catch {
     await openInExplorer(path.dirname(file));
@@ -468,47 +557,30 @@ export async function pickFolder(initial?: string): Promise<string | null> {
   }
   picking = true;
   const out = path.join(os.tmpdir(), `claude-history-pick-${randomUUID()}.txt`);
-  const scriptFile = `${out}.ps1`;
 
-  let stderr = '';
   try {
     // Inside the try, so the `finally` below always gets to release `picking`.
     // Outside it, an unwritable temp dir would lock this for the life of the
     // process — the same shape of bug as a host outliving its dialog.
-    fs.writeFileSync(scriptFile, PICK_FOLDER_SCRIPT, 'utf8');
-    await new Promise<void>((resolve, reject) => {
-      // stderr is captured and nothing else is: a script that cannot run writes
-      // no file, which is indistinguishable from Cancel, and the whole failure
-      // would otherwise be a button that quietly does nothing.
-      const child = spawn(findShell(), ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', scriptFile], {
-        stdio: ['ignore', 'ignore', 'pipe'],
-        windowsHide: true,
-        env: { ...cleanEnv(), CH_PICK_OUT: out, CH_PICK_DIR: initial ?? '' },
-      });
-      child.stderr?.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString();
-      });
-      const timer = setTimeout(() => {
-        child.kill();
-        reject(new Error('The folder browser was left open and has been closed.'));
-      }, PICK_FOLDER_TIMEOUT_MS);
-      timer.unref();
-      child.once('error', (err) => {
-        clearTimeout(timer);
-        reject(err);
-      });
-      child.once('exit', () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
+    //
+    // stderr is what tells a script that could not run from a Cancel: neither
+    // writes the file, and the whole failure would otherwise be a button that
+    // quietly does nothing.
+    const { stderr: said } = await runHiddenScript(
+      PICK_FOLDER_SCRIPT,
+      { CH_PICK_OUT: out, CH_PICK_DIR: initial ?? '' },
+      {
+        sta: true,
+        timeoutMs: PICK_FOLDER_TIMEOUT_MS,
+        timeoutError: 'The folder browser was left open and has been closed.',
+      },
+    );
     // No file means Cancel — unless the script said why it could not run, and
     // then it never got as far as a dialog, so "cancelled" would be a lie. Asked
     // of the filesystem rather than caught as ENOENT: that code also comes from
     // an unwritable temp dir, and answering "cancelled" to THAT is how a broken
     // button becomes a silent one.
     if (!fs.existsSync(out)) {
-      const said = stderr.trim();
       if (!said) return null;
       log.warn(`the folder browser failed: ${said.slice(0, 500)}`);
       throw new Error(`The folder browser could not be opened: ${said.split('\n')[0].slice(0, 200)}`);
@@ -516,12 +588,10 @@ export async function pickFolder(initial?: string): Promise<string | null> {
     return fs.readFileSync(out, 'utf8').trim() || null;
   } finally {
     picking = false;
-    for (const file of [out, scriptFile]) {
-      try {
-        fs.rmSync(file, { force: true });
-      } catch {
-        // nothing to clean up
-      }
+    try {
+      fs.rmSync(out, { force: true });
+    } catch {
+      // nothing to clean up
     }
   }
 }

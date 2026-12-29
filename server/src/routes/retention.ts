@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process';
 import type { RetentionResponse } from '@claude-history/shared';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.ts';
 import { readRetention } from '../core/retention.ts';
+import { openInExplorer } from '../util/launcher.ts';
 
 export function registerRetentionRoutes(app: FastifyInstance, ctx: AppContext): void {
   // Read fresh every time. The Refresh button in Settings is exactly this call,
@@ -16,7 +16,7 @@ export function registerRetentionRoutes(app: FastifyInstance, ctx: AppContext): 
   // argument unquoted, and Node quotes any argument containing a space — which
   // a data root under "Program Files" or a renamed profile would have.
   app.post('/api/retention/open-folder', async () => {
-    spawn('explorer.exe', [ctx.config.dataRoot], { detached: true, stdio: 'ignore' }).unref();
+    await openInExplorer(ctx.config.dataRoot);
     return { ok: true };
   });
 }
