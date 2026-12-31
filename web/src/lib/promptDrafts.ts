@@ -31,10 +31,11 @@ function draftOf(sessionId: string): PromptDraft {
 }
 
 export function patchPromptDraft(sessionId: string, patch: Partial<PromptDraft>): void {
-  const next = { ...draftOf(sessionId), ...patch };
-  drafts.set(sessionId, next);
-  if (next.text) localStorage.setItem(keyOf(sessionId), next.text);
-  else localStorage.removeItem(keyOf(sessionId));
+  drafts.set(sessionId, { ...draftOf(sessionId), ...patch });
+  // Only when it is the text that changes: another tab may be on the same session,
+  // with a newer one.
+  if (patch.text) localStorage.setItem(keyOf(sessionId), patch.text);
+  else if (patch.text === '') localStorage.removeItem(keyOf(sessionId));
   for (const listener of listeners) listener();
 }
 

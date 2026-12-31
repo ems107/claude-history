@@ -153,6 +153,8 @@ export class PromptBox {
   private sending = false;
   /** What was typed in a browser while a prompt was on its way in, or null while none is. */
   private held: string[] | null = null;
+  /** A prompt of ours that stayed in the box, and what the box said then if it was seen there. */
+  private left: { text: string; shown: string | null } | null = null;
 
   constructor(
     private readonly screen: TerminalScreen,
@@ -207,6 +209,14 @@ export class PromptBox {
       await this.until((box) => box !== null, BLINK_MS);
       const before = this.read();
       if (!before) throw new Error(NOT_THERE);
+      const left = this.left;
+      this.left = null;
+      // The same one again, still there: it only needs the Enter. Set aside, it
+      // would come back as a second copy.
+      if (left?.text === text && holdsPrompt(before, text) && (left.shown === null || left.shown === before.text)) {
+        await this.enter(text);
+        return;
+      }
       if (!before.empty) {
         if (!setAside) throw new Error(HAS_DRAFT);
         // A second one would replace the first, and nothing brings that back.
@@ -221,11 +231,10 @@ export class PromptBox {
       const pasted = text.endsWith('\\') ? `${text} ` : text;
       this.screen.write(`\u001b[200~${pasted.replace(/\n/g, '\r')}\u001b[201~`);
       if (!(await this.until((box) => box !== null && holdsPrompt(box, text), STEP_MS))) {
+        this.left = { text, shown: null };
         throw new Error('The message could not be seen in the terminal, so it was not sent. Open it to check.');
       }
-      const stashed = this.read()?.stashed ?? false;
-      this.screen.write('\r');
-      await this.taken(text, stashed);
+      await this.enter(text);
     } finally {
       this.sending = false;
       const held = this.held ?? [];
@@ -235,19 +244,21 @@ export class PromptBox {
   }
 
   /**
-   * Waits for the CLI to take what is in the box, or throws.
+   * Presses Enter and waits for the CLI to take what is in the box, or throws.
    *
    * With a draft set aside, the draft coming back is what says so: it can be a
    * `[Pasted text]` that nothing tells from what was sent. And a box that goes away
    * has to stay away, or it was only half drawn.
    */
-  private async taken(text: string, stashed: boolean): Promise<void> {
+  private async enter(text: string): Promise<void> {
+    const stashed = this.read()?.stashed ?? false;
+    this.screen.write('\r');
     const deadline = Date.now() + STEP_MS;
     let goneSince: number | null = null;
-    while (Date.now() < deadline) {
+    while (Date.now() < deadline || goneSince !== null) {
       if (!this.screen.running) {
-        // A command can be what ended it: `/exit`.
-        if (text.startsWith('/')) return;
+        // It was asked to: `/exit`, or a bare `exit`.
+        if (this.screen.exit?.code === 0) return;
         throw new Error('Claude ended before it took the message.');
       }
       const box = this.read();
@@ -260,6 +271,7 @@ export class PromptBox {
       }
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
+    this.left = { text, shown: this.read()?.text ?? null };
     throw new Error('The message is written in the terminal, but it was not sent. Open it to send it.');
   }
 

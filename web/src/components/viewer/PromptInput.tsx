@@ -93,8 +93,10 @@ export function PromptInput({
   }, [blocked]);
   const obstacle = settled ? current : null;
   // What went wrong was with the box as it was: free again, it is worth another try.
+  const failed = useRef(false);
+  failed.current = error !== null;
   useEffect(() => {
-    if (box?.state === 'empty') patchPromptDraft(sessionId, { error: null });
+    if (box?.state === 'empty' && failed.current) patchPromptDraft(sessionId, { error: null });
   }, [box, sessionId]);
 
   const length = text.trim().length;
