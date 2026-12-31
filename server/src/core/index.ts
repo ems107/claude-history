@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { setTimeout } from 'node:timers/promises';
 import type {
   AppSettings,
   ToneChoice,
@@ -65,6 +66,15 @@ import { scanSessions, type ScannedSession } from './scanner.ts';
 import { summarizeSession } from './summarizer.ts';
 
 const log = createLogger('index');
+
+/**
+ * How long a session rests after its full read, in times what the read took.
+ * Every line written to it asks for another, and one of 160 MB takes over a
+ * second: without a rest, a few of those at work are all this process does. A
+ * multiple rather than a time, so the ordinary session stays a tenth of a second
+ * behind its file and a slow machine rests for longer.
+ */
+const ENRICH_REST = 4;
 
 /** A star belongs to one message of one transcript, and nothing else identifies it. */
 function starKey(sessionId: string, uuid: string): string {
@@ -300,6 +310,8 @@ export class SessionIndex {
   state: IndexState = 'scanning';
   cacheHits = 0;
   private enriching = false;
+  /** Sessions being enriched for a write, and whether another one came meanwhile. */
+  private readonly enrichRuns = new Map<string, { again: boolean }>();
 
   /** Dated copies of `userdata.json` — the only state that cannot be rebuilt. */
   readonly backups: UserdataBackups;
@@ -456,7 +468,7 @@ export class SessionIndex {
       }
       await this.refreshSummary(s);
       changed.push(s.id);
-      void this.enrichOne(s);
+      void this.enrichAfterWrite(s.id);
     }
     for (const id of [...this.sessions.keys()]) {
       if (!seen.has(id)) {
@@ -603,6 +615,29 @@ export class SessionIndex {
     }
   }
 
+  /**
+   * Enrich a session that has just been written to: one read at a time, a rest
+   * after each, and the last write always gets one of its own.
+   */
+  private async enrichAfterWrite(id: string): Promise<void> {
+    const running = this.enrichRuns.get(id);
+    if (running) {
+      running.again = true;
+      return;
+    }
+    const run = { again: true };
+    this.enrichRuns.set(id, run);
+    while (run.again) {
+      run.again = false;
+      const scanned = this.scanned.get(id);
+      if (!scanned) break;
+      const startedAt = performance.now();
+      await this.enrichOne(scanned);
+      await setTimeout((performance.now() - startedAt) * ENRICH_REST, undefined, { ref: false });
+    }
+    this.enrichRuns.delete(id);
+  }
+
   async enrichOne(s: ScannedSession): Promise<void> {
     const summary = this.sessions.get(s.id);
     if (!summary) return;
@@ -637,10 +672,13 @@ export class SessionIndex {
     }
   }
 
+  /**
+   * The text search reads, which for a session at work may be a few lines behind
+   * the file: the enrichment that writes it rests between reads, and the
+   * alternative is finding nothing in that session but its first prompt.
+   */
   async loadTextBlocks(id: string): Promise<TextEntry | null> {
-    const s = this.scanned.get(id);
-    if (!s) return null;
-    return this.cache.loadEntry<TextEntry>('text', id, { size: s.sizeBytes, mtimeMs: s.mtimeMs });
+    return this.scanned.has(id) ? this.cache.loadEntry<TextEntry>('text', id) : null;
   }
 
   private withOverride(s: SessionSummary): SessionSummary {

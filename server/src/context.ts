@@ -9,6 +9,7 @@ import type { NotificationsService } from './core/notifications.ts';
 import type { ReadMarksService } from './core/readMarks.ts';
 import type { SearchService } from './core/search.ts';
 import type { SessionChatService } from './core/sessionChat.ts';
+import type { SessionDetails } from './core/sessionDetails.ts';
 import type { SessionTerminalService } from './core/sessionTerminal.ts';
 import type { ShellService } from './core/shells.ts';
 import type { UpdateService } from './core/updates.ts';
@@ -23,6 +24,8 @@ export interface AppContext {
    */
   bind: BindDecision;
   index: SessionIndex;
+  /** The conversations, each read once per change of its file. */
+  details: SessionDetails;
   search: SearchService;
   deepSearch: DeepSearchService;
   updates: UpdateService;

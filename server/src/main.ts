@@ -13,6 +13,7 @@ import { GitUndoStore } from './core/gitUndo.ts';
 import { reopenSessions, saveSessionsToReopen } from './core/reopenSessions.ts';
 import { SearchService } from './core/search.ts';
 import { SessionChatService } from './core/sessionChat.ts';
+import { SessionDetails } from './core/sessionDetails.ts';
 import { SessionTerminalService } from './core/sessionTerminal.ts';
 import { ShellService } from './core/shells.ts';
 import { consolesEnded } from './core/terminalScreen.ts';
@@ -20,6 +21,7 @@ import { startUpdateLogImport } from './core/updateLogImport.ts';
 import { UpdateService } from './core/updates.ts';
 import { UsageService } from './core/usage.ts';
 import { Watcher } from './core/watcher.ts';
+import { raisePriority } from './util/priority.ts';
 
 /** Well inside the 30 s the update helper gives this process before killing it. */
 const CONSOLES_END_MS = 10_000;
@@ -29,6 +31,7 @@ async function main(): Promise<void> {
   const config = loadConfig();
   initLogging(config.logsDir);
   const log = createLogger('server');
+  raisePriority();
   for (const warning of config.warnings) createLogger('config').warn(warning);
 
   const index = new SessionIndex(config);
@@ -78,6 +81,7 @@ async function main(): Promise<void> {
     config,
     bind,
     index,
+    details: new SessionDetails(index, config.projectsDir),
     search,
     deepSearch,
     updates,

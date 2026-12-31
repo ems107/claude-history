@@ -39,6 +39,10 @@ Levels: success is `info` with the 5-hour figures in the message; a transient fa
 
 The read policy itself — who may ask, how often, what a failure means — is in [AI_RUNNING_CLAUDE.md](AI_RUNNING_CLAUDE.md).
 
+## A session that is slow to open
+
+Over `SLOW_OPEN_MS`, `GET /api/sessions/:id` leaves a `warn`: how long it took, the CPU this process got meanwhile, and how busy the machine was. **The CPU is what tells the causes apart**: about as many seconds as the clock means the server had too much to do, almost none means the machine gave it no time. Nothing logged for a session that took long to appear means the time went in the browser.
+
 ## Retention, reading back, and the viewer
 
 - Retention is `logRetentionDays` (default 14), pruned at startup, on every settings save and at the midnight rollover. A single day is also capped at 16 MB: a warning firing in a loop must not be able to fill the disk.
@@ -48,4 +52,4 @@ The read policy itself — who may ask, how often, what a failure means — is i
 
 ## Verify
 
-[AI_TESTING.md](AI_TESTING.md) — check 14 (logs), and check 7 for the imported update-helper half.
+[AI_TESTING.md](AI_TESTING.md) — check 14 (logs), check 81 (the slow opening), and check 7 for the imported update-helper half.

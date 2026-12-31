@@ -9,7 +9,6 @@ import {
 } from '@claude-history/shared';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.ts';
-import { parseSession } from '../core/parser.ts';
 import { normalizeProjectKey } from '../core/projects.ts';
 import { UUID_RE } from '../core/scanner.ts';
 
@@ -90,13 +89,11 @@ export function registerStarRoutes(app: FastifyInstance, ctx: AppContext): void 
         return { ok: true, star: null, removed } satisfies StarUpdateResponse;
       }
 
-      const summary = ctx.index.get(id);
-      const scanned = ctx.index.getScanned(id);
-      if (!summary || !scanned) return reply.code(404).send({ error: 'Session not found' });
-
       // The same parse the viewer already ran to show the message. Paid once,
       // here, so that opening the Starred page never pays it again.
-      const detail = await parseSession(scanned, summary, ctx.config.projectsDir);
+      const detail = await ctx.details.read(id);
+      if (!detail) return reply.code(404).send({ error: 'Session not found' });
+      const { summary } = detail;
       const item = detail.turns
         .flatMap((t) => t.items)
         // A streamed answer merges its chunks, so the uuid a link carries can be

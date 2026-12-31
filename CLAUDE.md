@@ -75,12 +75,12 @@ server/src/
   config.ts     data root / cache dir / logs dir / port resolution, dev-instance split
   core/         scanner → summarizer → cache → enricher → watcher, parser, index,
                 loadedContext · skillFiles, search · deepSearch · searchText, usage · autoReload,
-                sessionChat · sessionTerminal · shells · terminalScreen · promptBox · writerGuard,
+                sessionDetails, sessionChat · sessionTerminal · shells · terminalScreen · promptBox · writerGuard,
                 gitService · gitRepos · gitParse · gitUndo,
                 updates · updateLogImport, logger · logReader, retention, bind
   routes/       the REST surface (shapes in shared/src/api.ts)
   util/         launcher (executable resolution), git (the one runner), sameOrigin,
-                localOnlyRoutes, gitBusy, fetchError, firewall
+                localOnlyRoutes, gitBusy, fetchError, firewall, priority, loadMeter
 web/src/        React 19 + Vite + Tailwind v4, TanStack Query, SSE
                 components/viewer/ is where the conversation is drawn
                 components/git/ is the only part of it that writes to a repo
@@ -126,4 +126,4 @@ scripts/        package.mjs · release.mjs · git-fixture.mjs (the bench the GIT
 
 ## Verifying a change
 
-There is no automated test suite: this is a personal tool and it is checked against real data. [docs/AI_TESTING.md](docs/AI_TESTING.md) holds the 80 checks, grouped by area and referenced by number from the other documents, plus the fixture survey — **the session ids used as fixtures expire**, so start there rather than trusting an id you read elsewhere.
+There is no automated test suite: this is a personal tool and it is checked against real data. [docs/AI_TESTING.md](docs/AI_TESTING.md) holds the 81 checks, grouped by area and referenced by number from the other documents, plus the fixture survey — **the session ids used as fixtures expire**, so start there rather than trusting an id you read elsewhere.

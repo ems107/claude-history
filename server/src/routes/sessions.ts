@@ -5,9 +5,10 @@ import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.ts';
 import { pidAlive } from '../core/live.ts';
 import { createLogger } from '../core/logger.ts';
-import { mcpKey, parseSession } from '../core/parser.ts';
+import { mcpKey } from '../core/parser.ts';
 import { UUID_RE } from '../core/scanner.ts';
 import { markOurs } from '../util/chatLive.ts';
+import { startLoadMeter } from '../util/loadMeter.ts';
 import { isSameOrigin } from '../util/sameOrigin.ts';
 
 const log = createLogger('sessions');
@@ -17,6 +18,8 @@ const MCP_LOG_PREFIX = 'mcp-logs-';
 /** A server's stderr is a whole startup banner; the tail is what explains a failure. */
 const MAX_LOG_ENTRIES = 400;
 const MAX_LOG_CHARS = 4_000;
+/** Opening a session takes longer than this only when something is wrong, so it is worth a line. */
+const SLOW_OPEN_MS = 2_000;
 
 export function registerSessionRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/api/sessions', async () => {
@@ -38,10 +41,22 @@ export function registerSessionRoutes(app: FastifyInstance, ctx: AppContext): vo
   app.get<{ Params: { id: string } }>('/api/sessions/:id', async (request, reply) => {
     const { id } = request.params;
     if (!UUID_RE.test(id)) return reply.code(400).send({ error: 'Invalid session id' });
-    const summary = ctx.index.get(id);
-    const scanned = ctx.index.getScanned(id);
-    if (!summary || !scanned) return reply.code(404).send({ error: 'Session not found' });
-    return parseSession(scanned, summary, ctx.config.projectsDir);
+    const load = startLoadMeter();
+    let readMs: number | null = null;
+    reply.raw.once('close', () => {
+      const total = load();
+      if (total.ms < SLOW_OPEN_MS) return;
+      const megabytes = Math.round((ctx.index.getScanned(id)?.sizeBytes ?? 0) / 1_048_576);
+      log.warn(
+        `slow to open ${id} (${megabytes} MB): ${(total.ms / 1_000).toFixed(1)} s` +
+          `${reply.raw.writableFinished ? '' : ', and the browser gave up'} — ` +
+          `this server got ${(total.ownCpuMs / 1_000).toFixed(1)} s of CPU, the machine was ${total.machineBusyPct}% busy`,
+        { ...total, readMs },
+      );
+    });
+    const detail = await ctx.details.read(id);
+    readMs = load().ms;
+    return detail ?? reply.code(404).send({ error: 'Session not found' });
   });
 
   // Rename a session LOCALLY (override stored in userdata.json — this tool

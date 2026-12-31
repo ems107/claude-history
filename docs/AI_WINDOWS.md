@@ -7,6 +7,7 @@
 - **Never get a path out of a console tool's stdout** — resolve executables in Node.
 - **Ask the DIRECTORY, not the file, whether an exe is there.**
 - **Every Explorer launch goes through `launchExplorer`** — spawned straight from the server it opens behind the other windows.
+- **The server runs above normal priority** — a scheduled task starts it below.
 - **Treat `EPERM` from `process.kill(pid, 0)` as "alive".**
 - Absolute datetimes in the UI are always `dd/MM/yyyy HH:mm:ss` (local time), usually paired with a relative time.
 
@@ -50,6 +51,12 @@
 
 **The script ends with `[System.Environment]::Exit(0)`, and that is load-bearing.** A pwsh host holding a shown WinForms window has been observed outliving the closed dialog; while it lives, `picking` stays set and every later click is refused with "already open" about a window nobody can see. Exiting on the spot makes the lock last exactly as long as the dialog. One at a time is still the rule — a second dialog opens behind the first — and `PICK_FOLDER_TIMEOUT_MS` is a backstop for a dialog nobody will ever answer, not a pace: the thing at the other end is a person browsing a disk.
 
+## The priority the server runs at
+
+**A scheduled task starts what it runs BELOW normal** (its default `Priority` is 7), and a child inherits any priority under normal. Terminals of the user's own, and the builds Claude runs in them, are at normal, so with no CPU to spare the server was served last. Measured on one core shared with two busy processes, opening a 62 MB session: over 17 s below normal, 5-7 s at normal, 0.5 s above it.
+
+So `raisePriority()` is the first thing `main.ts` does. Raising it needs no administrator, and what the server starts gets normal, because Windows hands down only what is under it. The task still says 7: updating never registers it again, so a change there would reach new installs only. The [elevated host](AI_RUNNING_CLAUDE.md#an-elevated-terminal-the-same-cli-with-administrator-rights) has a task of its own and is not raised.
+
 ## Odds and ends
 
 - `process.kill(pid, 0)` throws `EPERM` for alive-but-protected processes — treat EPERM as "alive".
@@ -60,4 +67,4 @@ PowerShell encoding rules for the installer scripts are in [AI_DISTRIBUTION.md](
 
 ## Verify
 
-[AI_TESTING.md](AI_TESTING.md) — check 13 (executable resolution), the Explorer halves of checks 21 and 48, the folder browser in check 37, and the terminal the GIT tab opens in check 67.
+[AI_TESTING.md](AI_TESTING.md) — check 13 (executable resolution), the Explorer halves of checks 21 and 48, the folder browser in check 37, the terminal the GIT tab opens in check 67, and the priority in check 81.

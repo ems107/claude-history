@@ -186,11 +186,12 @@ export class DiskCache {
     this.saveTimer.unref?.();
   }
 
-  async loadEntry<T extends CacheKey>(subdir: CacheSubdir, id: string, key: CacheKey): Promise<T | null> {
+  /** With no `key`, whatever was saved last, of whichever state of the file. */
+  async loadEntry<T extends CacheKey>(subdir: CacheSubdir, id: string, key?: CacheKey): Promise<T | null> {
     try {
       const raw = JSON.parse(await fsp.readFile(this.entryPath(subdir, id), 'utf8')) as T & { version?: number };
       // Version-gate every entry so schema changes invalidate stale caches.
-      return raw.version === CACHE_VERSION && keyMatches(raw, key) ? raw : null;
+      return raw.version === CACHE_VERSION && (!key || keyMatches(raw, key)) ? raw : null;
     } catch {
       return null;
     }

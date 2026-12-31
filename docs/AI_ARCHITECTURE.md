@@ -12,6 +12,7 @@
 - **A path or a cwd never comes from the request** — it comes from the index, or is composed from it. Two exceptions, both named below: the folder a new session is started in, and the folder added to the GIT tab.
 - **The API shape lives in `shared/src/api.ts`** and the domain in `shared/src/types.ts`; documentation points at them instead of restating them.
 - **Never hardcode a user path** — `config.ts` resolves them.
+- **A transcript is never read twice at once for the same thing** — the viewer's read is `SessionDetails`, the enricher's after a write is `enrichAfterWrite`.
 - **What the browsing views may show goes through `visible()`**, and `index.get(id)`, `findProject` and `projectsAll()` never do — a hidden project is unbrowsable, not unreachable.
 
 ## Packages
@@ -51,9 +52,17 @@ watcher      fs.watch → SSE
 
 The rest, each documented where it belongs: `updates` (self-update lifecycle — [AI_DISTRIBUTION.md](AI_DISTRIBUTION.md)), `usage` and `autoReload` — the only thing besides the watcher that runs on a schedule of its own — and `sessionChat` ([AI_RUNNING_CLAUDE.md](AI_RUNNING_CLAUDE.md)), `logger` / `logReader` / `updateLogImport` ([AI_LOGGING.md](AI_LOGGING.md)), `searchText` / `search` / `deepSearch` ([AI_SEARCH.md](AI_SEARCH.md)), `retention` and `contextSnapshot` ([AI_TRANSCRIPTS.md](AI_TRANSCRIPTS.md), [AI_COST_AND_CONTEXT.md](AI_COST_AND_CONTEXT.md)).
 
-**A session that has just grown is re-summarized without its enrichment, and keeps the last one anyway.** The write invalidates the cached entry and the full parse runs in the background, so the figures are **~105 ms** behind the file, once per message, on a live session's own transcript. That is the pipeline working as intended. What must not happen is anything downstream *seeing* that gap, so `refreshSummary()` carries the previous `enrichment` onto the new summary — along with `descendants`, the other field a fresh summary blanks and nothing restores in time (only a CHILD being re-enriched puts it back, which may never happen). Figures one message stale for a tenth of a second, instead of none at all. **`enrichment: null` now means exactly one thing: this session has never been enriched.**
+**A session that has just grown is re-summarized without its enrichment, and keeps the last one anyway.** The write invalidates the cached entry and the full parse runs in the background, so the figures are **~105 ms** behind the file, once per message, on a live session's own transcript — and several seconds on one of 160 MB, which [rests between reads](#a-session-is-read-once-at-a-time). That is the pipeline working as intended. What must not happen is anything downstream *seeing* that gap, so `refreshSummary()` carries the previous `enrichment` onto the new summary — along with `descendants`, the other field a fresh summary blanks and nothing restores in time (only a CHILD being re-enriched puts it back, which may never happen). Figures a little stale, instead of none at all. **`enrichment: null` now means exactly one thing: this session has never been enriched.**
 
 It is a contract worth its weight, because the gap was drawn every time. Losing the figures dropped a row out of the session header, which moved the whole page twice per message ([AI_VIEWER.md](AI_VIEWER.md#nothing-above-the-conversation-may-change-height)); in the list it took the cost, the compaction count and the PR and fork badges out of a live session's row, so everything to their right — the LIVE pill and the WORKING spinner among them — slid sideways and back every couple of seconds. Sorting and filtering read the same field: the same gap threw the row to the end of a cost-sorted list and out of the `pr` and `fork` filters entirely. One field, four symptoms, and the only place that can fix all four is the one that blanks it.
+
+### A session is read once at a time
+
+Every read of a transcript is the whole file: over a second for the biggest here, and each line a session writes asks for several — the enricher's, and one or two from every tab showing it. Started without looking at what was already running, they outran the writes and piled up. With four big sessions at work in four tabs, a small one did not open in 20 s; now it takes 4.
+
+- **`SessionDetails` is the only way to a parsed conversation.** One read at a time per session, shared by everybody waiting for it, and kept while the file and its agents stay the same. A request that arrives during a read of an older file waits for the NEXT one and takes it whatever has been written since: insisting on the newest would leave a session that never stops writing undrawn.
+- **`enrichAfterWrite` rests four times what the read took** (`ENRICH_REST`), so it can never take more than a fifth of the time. The last write always gets a read. Search meanwhile finds the session by the text saved last, a few lines behind, so `loadTextBlocks` asks for no particular state of the file.
+- **The browser does not ask again while it waits** (`flushBurst` in `useEvents.ts`). Invalidating a query that is being fetched throws its answer away, and the server finishes it all the same.
 
 **Cache invalidation has two keys, not one.** (path, size, mtimeMs) cannot see an agent writing another answer, which changes what a session cost without touching a byte of its file — hence `ScannedSession.subagentBytes`, compared by both `rescan()` and `enrichOne()`. Schema changes are handled by bumping `CACHE_VERSION`, after which `/api/meta` must report `cacheHits: 0` and a full re-enrich.
 
@@ -162,7 +171,7 @@ CONTENT: `stars` in `userdata.json` holds the message's text, its role, its
 clock, and the session title and project as they were.
 
 **Two things pay for that duplication.** The Starred page then parses nothing —
-reading the text back out of the transcripts would mean one `parseSession` per
+reading the text back out of the transcripts would mean one full read per
 starred session on every visit (~100-200 ms each; 208 ms on the 16 MB one) and
 the cost would grow with use. And a star **outlives its transcript**: everything
 in `~/.claude` expires ([AI_TRANSCRIPTS.md](AI_TRANSCRIPTS.md)), while the whole
@@ -181,7 +190,7 @@ written (the one opt-in exception, a trim in place, is in
   there**, so a local rename shows on the Starred page as well; the stored title
   and project are the fallback for a session that has gone.
 - **Starring emits `stars-changed`, never `session-updated`** — that event
-  invalidates `['session', id]`, which is a full re-parse of the transcript in
+  invalidates `['session', id]`, which is the whole conversation sent again to
   every open tab for a write that touched nothing in it.
 - **Unstarring asks nothing about the session.** A star whose transcript has gone
   is exactly the one that has to stay removable, so only the starring path needs

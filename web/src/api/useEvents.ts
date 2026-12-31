@@ -85,16 +85,26 @@ export function useEvents(): void {
      * SSE goes through here. An invalidation that follows something the user
      * just did — a rename, a pin — stays immediate, and so does `['live']`,
      * which is small and is what moves the badge on the session page.
+     *
+     * And one still being fetched waits for its answer and is asked again after
+     * it. Invalidating it throws that answer away, so a session that writes
+     * faster than it can be read would never be redrawn, and each question
+     * abandoned is still answered by the server.
      */
-    const burst = (...keys: readonly unknown[][]) => {
+    const burst = (...keys: (readonly unknown[])[]) => {
       for (const k of keys) burstKeys.current.set(JSON.stringify(k), k);
       if (burstTimer.current) return;
-      burstTimer.current = setTimeout(() => {
-        burstTimer.current = null;
-        const due = [...burstKeys.current.values()];
-        burstKeys.current.clear();
-        for (const queryKey of due) void queryClient.invalidateQueries({ queryKey });
-      }, BURST_MS);
+      burstTimer.current = setTimeout(flushBurst, BURST_MS);
+    };
+    const flushBurst = () => {
+      burstTimer.current = null;
+      const due = [...burstKeys.current.values()];
+      burstKeys.current.clear();
+      const waiting = due.filter((queryKey) => queryClient.isFetching({ queryKey }) > 0);
+      for (const queryKey of due) {
+        if (!waiting.includes(queryKey)) void queryClient.invalidateQueries({ queryKey });
+      }
+      if (waiting.length > 0) burst(...waiting);
     };
 
     const es = new EventSource('/api/events');

@@ -16,8 +16,6 @@ import type {
   RequestTables,
   SentAttachment,
   SessionCostDrivers,
-  SessionDetail,
-  SessionSummary,
   SubagentMeta,
   ToolDiff,
   ToolDiffFile,
@@ -31,7 +29,7 @@ import { costDriverTracker, sessionDriverCollector } from '@claude-history/share
 import { feedCostDrivers } from './costDriverFeed.ts';
 import { announcesContext } from './loadedContext.ts';
 import { requestReader } from './requests.ts';
-import { subagentDirs, type ScannedSession } from './scanner.ts';
+import { subagentDirs } from './scanner.ts';
 import { taskReader } from './taskReader.ts';
 import {
   extractPrompt,
@@ -178,7 +176,7 @@ async function workflowReturns(runDir: string): Promise<Set<string>> {
  * (one agent per call); what ties them is the run id, which the call's result
  * quotes ("Run ID: wf_…").
  */
-function linkWorkflowCalls(metas: SubagentMeta[], turns: Turn[]): void {
+export function linkWorkflowCalls(metas: SubagentMeta[], turns: Turn[]): void {
   const runs = new Set(metas.map((m) => m.workflowRunId).filter((r): r is string => r !== null));
   if (runs.size === 0) return;
   const callOfRun = new Map<string, string>();
@@ -1819,39 +1817,5 @@ export async function parseTranscript(
     requests: requests.tables(),
     costDrivers: driverTotals.result(drivers.alwaysOnTokens()),
     openTasks: tasks.open(),
-  };
-}
-
-export async function parseSession(
-  scanned: ScannedSession,
-  summary: SessionSummary,
-  projectsDir: string,
-): Promise<SessionDetail> {
-  const subagents = await loadSubagents(scanned.sessionDir);
-  // Workflow agents have no call of their own yet — `linkWorkflowCalls` gives
-  // them the run's, which must not make that call open one of them.
-  const agentIdByToolUse = new Map(subagents.filter((a) => a.toolUseId).map((a) => [a.toolUseId, a.agentId]));
-  const { turns, prLinks, forkedFrom, fileChanges, mcp, hasLoadedContext, requests, costDrivers, openTasks } = await parseTranscript(
-    scanned.filePath,
-    agentIdByToolUse,
-    projectsDir,
-  );
-  linkWorkflowCalls(subagents, turns);
-  return {
-    summary,
-    turns,
-    subagents,
-    ancestry: {
-      // The enrichment may not have run yet; the parse just read the same field.
-      forkedFrom: summary.enrichment?.forkedFrom ?? forkedFrom,
-      descendants: summary.descendants,
-    },
-    prLinks: prLinks.length > 0 ? prLinks : (summary.enrichment?.prLinks ?? []),
-    fileChanges,
-    mcp,
-    hasLoadedContext,
-    requests,
-    costDrivers,
-    openTasks,
   };
 }
