@@ -510,9 +510,13 @@ What the box is, measured on 2.1.358 in both renderers and from 42 to 110 column
 
 **What opens while a prompt is on its way in cannot be answered by it.** A dialog that takes the keys takes the box away too, so the Enter is not sent. One that opens with text already in the box leaves the keys to the box (*Send or clear your message to answer*), and there Enter sends the text and the question stays. A paste that reaches a permission before we have seen it goes to the box as well, and a `1` does not pick *Yes*.
 
+**A `\` right before Enter is a line break to the CLI**, pasted or typed, so a text that ends in one goes with a space after it.
+
+**What says that a prompt was taken is the box not holding it any more**, or the draft that was set aside being back: that one can be a `[Pasted text]` too, which nothing tells from what was sent.
+
 **A draft in the box can be set aside**, which is the CLI's own Ctrl+S: it puts it back once the next prompt has gone. **Never while it says `draft stashed`**: it keeps one, and a second takes its place for good.
 
-**`/clear` and `/resume` leave the terminal of one session on another conversation**, and a prompt written on the first one's page would land in the second. It is refused, and `TerminalStatus.movedTo` is what the page links to.
+**`/clear` and `/resume` leave the terminal of one session on another conversation**, and a prompt written on the first one's page would land in the second. It is refused, and `TerminalStatus.movedTo` is what the page links to. The second one's page offers neither the input nor a terminal while that lasts: its CLI is one of ours, so the live list does not refuse it, and a second one would write the same transcript.
 
 A browser's keys are held while a prompt goes in, so that nothing lands in the middle of it. **Not while the CLI is starting**, when the only way on may be to answer what it asks. A CLI that has drawn something and then nothing for 4 s with no box is taken to be asking.
 

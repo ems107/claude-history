@@ -1611,7 +1611,7 @@ export function SessionViewPage() {
   );
 
   const sentFromHere = (text: string): void => {
-    if (!follow.following) follow.toggle();
+    follow.engage();
     // A command and a shell line are not written down as what was sent.
     if (/^[/!]/.test(text)) return;
     setPending((prev) => [

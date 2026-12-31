@@ -1,9 +1,10 @@
 import { CHAT_MESSAGE_MAX, type LiveInfo, type PromptBoxStatus } from '@claude-history/shared';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../api/client.ts';
 import { pressFeedback } from '../../lib/haptics.ts';
 import { useIsMobile } from '../../lib/mobile.ts';
+import { patchPromptDraft, usePromptDraft } from '../../lib/promptDrafts.ts';
 import { ArrowIcon } from '../icons.tsx';
 import { isWaiting, isWorking, waitingSentence } from './WorkingIndicator.tsx';
 
@@ -11,9 +12,6 @@ import { isWaiting, isWorking, waitingSentence } from './WorkingIndicator.tsx';
 const MAX_TEXTAREA_PX = 220;
 /** The CLI's box goes away for an instant as it redraws, and saying so would only flash. */
 const SETTLE_MS = 700;
-
-/** What was written and not sent, kept until it is: a reload or a look at another session must not lose it. */
-const draftKey = (sessionId: string): string => `terminalPrompt.${sessionId}`;
 
 /** Why nothing can be sent now, and what would fix it. */
 interface Obstacle {
@@ -41,8 +39,6 @@ function obstacleOf(box: PromptBoxStatus | null, live: LiveInfo | null, movedTo:
  * there is still one CLI and one way in. The server decides whether it can go
  * (`core/promptBox.ts`): the text stays here until it has, and an obstacle is
  * said beside it with the way to clear it.
- *
- * Mount it with the session as its key: the draft is read once.
  */
 export function PromptInput({
   sessionId,
@@ -66,9 +62,7 @@ export function PromptInput({
   onSent: (text: string) => void;
 }) {
   const mobile = useIsMobile();
-  const [text, setText] = useState(() => localStorage.getItem(draftKey(sessionId)) ?? '');
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { text, sending, error } = usePromptDraft(sessionId);
   const area = useRef<HTMLTextAreaElement>(null);
   /** Another session may be on screen by the time this one has been sent. */
   const mounted = useRef(false);
@@ -78,13 +72,6 @@ export function PromptInput({
       mounted.current = false;
     };
   }, []);
-
-  const write = (next: string): void => {
-    setText(next);
-    setError(null);
-    if (next) localStorage.setItem(draftKey(sessionId), next);
-    else localStorage.removeItem(draftKey(sessionId));
-  };
 
   useLayoutEffect(() => {
     const el = area.current;
@@ -105,30 +92,36 @@ export function PromptInput({
     return () => window.clearTimeout(t);
   }, [blocked]);
   const obstacle = settled ? current : null;
+  // What went wrong was with the box as it was: free again, it is worth another try.
+  useEffect(() => {
+    if (box?.state === 'empty') patchPromptDraft(sessionId, { error: null });
+  }, [box, sessionId]);
 
-  const canSend = text.trim() !== '' && !sending;
+  const length = text.trim().length;
+  // Said, and not a `maxLength`: that one cuts a long paste without a word.
+  const tooLong =
+    length > CHAT_MESSAGE_MAX
+      ? `Too long to send: ${length.toLocaleString()} characters, and the limit is ${CHAT_MESSAGE_MAX.toLocaleString()}.`
+      : null;
+  const canSend = length > 0 && !tooLong && !sending;
 
   const send = async (setAside: boolean): Promise<void> => {
     const prompt = text.trim();
     if (!canSend || (obstacle && !setAside)) return;
-    setSending(true);
-    setError(null);
+    patchPromptDraft(sessionId, { sending: true, error: null });
     try {
       if (!running) await onStart();
       await api.terminalPrompt(sessionId, { text: prompt, setAside });
-      localStorage.removeItem(draftKey(sessionId));
-      if (!mounted.current) return;
-      setText('');
-      onSent(prompt);
+      patchPromptDraft(sessionId, { text: '', sending: false });
+      if (mounted.current) onSent(prompt);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSending(false);
+      patchPromptDraft(sessionId, { sending: false, error: err instanceof Error ? err.message : String(err) });
     }
   };
 
   const starting = sending && (!running || box === null || box.state === 'starting');
-  const said = error ?? (starting ? null : obstacle?.text);
+  const wrong = tooLong ?? error;
+  const said = wrong ?? (starting ? null : obstacle?.text);
 
   return (
     <div
@@ -141,13 +134,13 @@ export function PromptInput({
         <div
           role="status"
           className={`flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--border)] py-1.5 pr-2 pl-4 text-xs max-md:pl-3 max-md:text-[13px] ${
-            starting ? 'text-[var(--text-dim)]' : error ? 'text-red-300' : 'text-amber-200/90'
+            starting ? 'text-[var(--text-dim)]' : wrong ? 'text-red-300' : 'text-amber-200/90'
           }`}
         >
           <span className="min-w-0 flex-1 basis-48">{starting ? 'Starting Claude…' : said}</span>
           {!starting && (
             <span className="flex flex-wrap items-center gap-1">
-              {!error && obstacle?.canSetAside && (
+              {obstacle?.canSetAside && (
                 <NoticeButton
                   onClick={() => void send(true)}
                   disabled={!canSend}
@@ -156,12 +149,12 @@ export function PromptInput({
                   Set it aside and send
                 </NoticeButton>
               )}
-              {!error && obstacle?.movedTo && (
+              {obstacle?.movedTo && (
                 <Link to={`/session/${obstacle.movedTo}`} className={noticeButtonClass}>
                   Go to it
                 </Link>
               )}
-              {running && <NoticeButton onClick={onOpenTerminal}>Open the terminal</NoticeButton>}
+              {running && !tooLong && <NoticeButton onClick={onOpenTerminal}>Open the terminal</NoticeButton>}
             </span>
           )}
         </div>
@@ -171,11 +164,10 @@ export function PromptInput({
           ref={area}
           value={text}
           rows={1}
-          maxLength={CHAT_MESSAGE_MAX}
           readOnly={sending}
           aria-label="Message Claude"
           placeholder={isWorking(live) ? 'Message Claude — it waits its turn' : 'Message Claude…'}
-          onChange={(e) => write(e.target.value)}
+          onChange={(e) => patchPromptDraft(sessionId, { text: e.target.value, error: null })}
           onKeyDown={(e) => {
             // A phone's keyboard has no Shift+Enter, so there Enter breaks the
             // line and the button sends. `isComposing`: an Enter that accepts what
@@ -214,7 +206,7 @@ function NoticeButton({
   children,
   ...button
 }: {
-  children: string;
+  children: ReactNode;
   onClick: () => void;
   disabled?: boolean;
   title?: string;

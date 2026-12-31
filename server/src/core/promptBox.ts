@@ -216,21 +216,51 @@ export class PromptBox {
           throw new Error('The text in the terminal could not be set aside. Open it to see what it is showing.');
         }
       }
-      // Line breaks go as CR, like a paste in any terminal.
-      this.screen.write(`\u001b[200~${text.replace(/\n/g, '\r')}\u001b[201~`);
+      // Line breaks go as CR, like a paste in any terminal. The space is because
+      // the CLI reads a `\` right before Enter as a line break.
+      const pasted = text.endsWith('\\') ? `${text} ` : text;
+      this.screen.write(`\u001b[200~${pasted.replace(/\n/g, '\r')}\u001b[201~`);
       if (!(await this.until((box) => box !== null && holdsPrompt(box, text), STEP_MS))) {
         throw new Error('The message could not be seen in the terminal, so it was not sent. Open it to check.');
       }
+      const stashed = this.read()?.stashed ?? false;
       this.screen.write('\r');
-      if (!(await this.until((box) => box === null || !holdsPrompt(box, text), STEP_MS))) {
-        throw new Error('The message is written in the terminal, but it was not sent. Open it to send it.');
-      }
+      await this.taken(text, stashed);
     } finally {
       this.sending = false;
       const held = this.held ?? [];
       this.held = null;
       for (const data of held) this.screen.write(data);
     }
+  }
+
+  /**
+   * Waits for the CLI to take what is in the box, or throws.
+   *
+   * With a draft set aside, the draft coming back is what says so: it can be a
+   * `[Pasted text]` that nothing tells from what was sent. And a box that goes away
+   * has to stay away, or it was only half drawn.
+   */
+  private async taken(text: string, stashed: boolean): Promise<void> {
+    const deadline = Date.now() + STEP_MS;
+    let goneSince: number | null = null;
+    while (Date.now() < deadline) {
+      if (!this.screen.running) {
+        // A command can be what ended it: `/exit`.
+        if (text.startsWith('/')) return;
+        throw new Error('Claude ended before it took the message.');
+      }
+      const box = this.read();
+      if (box) {
+        goneSince = null;
+        if (!holdsPrompt(box, text) || (stashed && !box.stashed)) return;
+      } else {
+        goneSince ??= Date.now();
+        if (Date.now() - goneSince >= BLINK_MS) return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    }
+    throw new Error('The message is written in the terminal, but it was not sent. Open it to send it.');
   }
 
   dispose(): void {

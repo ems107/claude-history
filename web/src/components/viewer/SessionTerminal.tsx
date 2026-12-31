@@ -221,6 +221,7 @@ export function SessionTerminal({
   const { hostRef, termRef, focusOnOpen, refit, mods, armMod, fontSize, zoomBy, send } = useTerminalScreen({
     active: open,
     path: `/api/sessions/${sessionId}/terminal/ws`,
+    program: status.data?.startedAt,
     mobile,
     autoFocus: autoFocus ?? false,
     shiftEnter: SHIFT_ENTER_KITTY,
@@ -229,6 +230,18 @@ export function SessionTerminal({
     onStale: () => void queryClient.invalidateQueries({ queryKey: ['terminal', sessionId] }),
     onPromptBox: setPromptBox,
   });
+
+  // One that ends on its own, with `/exit`, leaves a bar like one that is closed.
+  // The next may be started from the input, which is not asking to see it.
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) {
+      setMinimised(true);
+      setFull(false);
+      setBackToBar(false);
+    }
+    wasOpen.current = open;
+  }, [open]);
 
   // `minimised` among them: coming back from a hidden host means xterm has been
   // measuring a box of zero, and nothing else would tell it otherwise.
@@ -503,10 +516,6 @@ export function SessionTerminal({
     onSuccess: () => {
       setError(null);
       termRef.current?.clear();
-      // The next one is somebody else's to open: another browser can start it.
-      setMinimised(true);
-      setFull(false);
-      setBackToBar(false);
       void queryClient.invalidateQueries({ queryKey: ['terminal', sessionId] });
       void queryClient.invalidateQueries({ queryKey: ['sessions'] });
     },

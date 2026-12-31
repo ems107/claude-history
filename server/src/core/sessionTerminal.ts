@@ -54,6 +54,8 @@ interface TerminalProcess {
   startedAt: Date;
   screen: TerminalScreen;
   prompt: PromptBox;
+  /** The conversation it was last seen on ([SessionTerminalService.conversationOf]). */
+  conversation: string;
 }
 
 /**
@@ -100,6 +102,7 @@ export class SessionTerminalService implements TranscriptWriter {
   ) {
     // One listener per SSE client, same as the index's and the chat's emitters.
     this.events.setMaxListeners(100);
+    this.index.events.on('live-changed', () => this.noticeMoves());
     registerWriter(this);
   }
 
@@ -160,6 +163,12 @@ export class SessionTerminalService implements TranscriptWriter {
     const holder = appHolderOf(sessionId, this);
     if (holder) {
       return `This session is already open in ${holder}. Close it if you want to continue here.`;
+    }
+    // Another session's terminal, which a `/clear` or a `/resume` took here.
+    for (const other of this.procs.keys()) {
+      if (other !== sessionId && this.running(other) && this.conversationOf(other) === sessionId) {
+        return 'This conversation is open in the terminal of another session, which moved to it. Close that terminal if you want to continue here.';
+      }
     }
     // A real terminal elsewhere. Our own pids are excluded (they register in
     // ~/.claude/sessions like any other CLI), and `pidAlive` is re-checked
@@ -265,6 +274,7 @@ export class SessionTerminalService implements TranscriptWriter {
       startedAt: new Date(),
       screen,
       prompt: new PromptBox(screen, (box) => screen.tell({ t: 'prompt', box })),
+      conversation: sessionId,
     };
     this.procs.set(sessionId, p);
 
@@ -416,6 +426,21 @@ export class SessionTerminalService implements TranscriptWriter {
   conversationOf(sessionId: string): string {
     const p = this.procs.get(sessionId);
     return (p && this.liveEntryOf(p)?.sessionId) ?? sessionId;
+  }
+
+  /**
+   * Says it when a terminal moves to another conversation, for both of them: what
+   * can be done from each page has changed. `live-changed` does not, when the CLI
+   * moves before it was ever seen on the first one.
+   */
+  private noticeMoves(): void {
+    for (const [sessionId, p] of this.procs) {
+      const now = this.conversationOf(sessionId);
+      if (now === p.conversation) continue;
+      const moved = new Set([sessionId, p.conversation, now]);
+      p.conversation = now;
+      for (const id of moved) this.events.emit('terminal-changed', id);
+    }
   }
 
   private liveEntryOf(p: TerminalProcess) {

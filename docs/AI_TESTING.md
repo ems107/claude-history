@@ -1204,8 +1204,11 @@ groups is what check 43's `pre-loss` guard fires on.
 - **While it works**: the second prompt's echo says `waiting its turn…` under the turn in flight, whose row goes on, and is answered after it. The same text sent twice draws two echoes.
 - **The draft.** Type in the terminal, click outside, *Set it aside and send*: the prompt is answered and the draft is back in the terminal. With one already set aside the button is not offered.
 - **The permission is never answered.** Send a prompt while one is on its way: it stays on screen unanswered, and Esc is what ends it.
-- **`/clear` from the input**: the notice says the terminal is on another conversation, and *Go to it* lands on it.
-- **The text survives** a reload and a look at another session, and goes once it is sent.
+- **`/clear` from the input**, also as the first thing sent with no terminal: the notice says the terminal is on another conversation, and *Go to it* lands on it, where there is no input until the first terminal is closed.
+- **The text survives** a reload and a look at another session, and goes once it is sent. Left and come back to half way through a send (delay `/terminal/prompt`), Send is off and the text goes when the send ends.
+- **After the CLI ends**: with `/exit`, sending starts another and the terminal stays put away. Killed by its pid with `/model` on screen, the next prompt starts another and the one after it goes too.
+- **What cannot be read as sent**: a text ending in `\`, and one sent over a draft that is itself a `[Pasted text]`, both arrive.
+- **Over `CHAT_MESSAGE_MAX`** it says so and cuts nothing.
 - **At 360px**: Enter breaks the line, Send is 40px, nothing scrolls sideways, also turned to 740x360. Pinned on a desktop, the terminal and the input are both there and a click on the input does not fold the panel. At *Full* width the follow pill is over the input, not on it.
 
 **78. PowerShells** ([Running Claude](AI_RUNNING_CLAUDE.md#powershells-the-shells-of-a-session)). On an instance with its own `--port` and data folder, against any session with a `powershell` block. **Replace the block's text in the DOM before pressing `Run`**: the button runs what is on screen, and a real block does real things.

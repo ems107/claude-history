@@ -418,6 +418,8 @@ export interface TerminalScreenOptions {
   active: boolean;
   /** The socket to attach to. */
   path: string;
+  /** Changes with the program inside: the server attaches a socket to one, and not to the next. */
+  program?: string | null;
   mobile: boolean;
   /** Take the keys as soon as there is an xterm to type into. */
   autoFocus: boolean;
@@ -452,7 +454,7 @@ export function useGiveWay(to: string | undefined, giveWay: () => void) {
   }, [to]);
 }
 
-export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter, keyboardEnterBreaks = false, onError, onStale, onPromptBox }: TerminalScreenOptions) {
+export function useTerminalScreen({ active, path, program, mobile, autoFocus, shiftEnter, keyboardEnterBreaks = false, onError, onStale, onPromptBox }: TerminalScreenOptions) {
   // Through a ref: a parent that passes a new closure per render must not cost a
   // new socket per render.
   const callbacks = useRef({ onError, onStale, onPromptBox });
@@ -975,7 +977,7 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
       resize.dispose();
       socket.close();
     };
-  }, [active, path, shiftEnter, reconnect]);
+  }, [active, path, program, shiftEnter, reconnect]);
 
   // The panel changed shape: re-measure and tell the CLI, which decides its
   // whole layout from the console size.
