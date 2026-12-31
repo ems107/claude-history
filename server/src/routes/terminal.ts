@@ -1,7 +1,8 @@
-import type { TerminalStartRequest, TerminalStatus } from '@claude-history/shared';
-import { TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS } from '@claude-history/shared';
+import type { TerminalPromptRequest, TerminalStartRequest, TerminalStatus } from '@claude-history/shared';
+import { CHAT_MESSAGE_MAX, TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS } from '@claude-history/shared';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context.ts';
+import { pasteable } from '../core/promptBox.ts';
 import { UUID_RE } from '../core/scanner.ts';
 import { isAuthenticated } from './auth.ts';
 import { serveTerminalSocket } from '../util/terminalSocket.ts';
@@ -44,6 +45,33 @@ export function registerTerminalRoutes(app: FastifyInstance, ctx: AppContext): v
         // — the feature is off, the folder is gone, a terminal already holds it
         // — and the message IS `blockedReason`, so the button and the endpoint
         // never disagree about why.
+        return reply.code(409).send({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+  );
+
+  /**
+   * A prompt written in the page, sent through the terminal's prompt box. A POST
+   * and not a frame of the socket because it can be refused, and the reason has to
+   * reach the box it was written in.
+   */
+  app.post<{ Params: { id: string }; Body: Partial<TerminalPromptRequest> | null }>(
+    '/api/sessions/:id/terminal/prompt',
+    async (request, reply) => {
+      const { id } = request.params;
+      if (!UUID_RE.test(id)) return reply.code(400).send({ error: 'Invalid session id' });
+      if (missing(id)) return reply.code(404).send({ error: 'Session not found' });
+      const text = typeof request.body?.text === 'string' ? pasteable(request.body.text) : '';
+      if (!text) return reply.code(400).send({ error: 'There is nothing to send.' });
+      if (text.length > CHAT_MESSAGE_MAX) {
+        return reply.code(400).send({
+          error: `The message is too long (${String(text.length)} characters, and the limit is ${String(CHAT_MESSAGE_MAX)}).`,
+        });
+      }
+      try {
+        await ctx.terminals.sendPrompt(id, text, request.body?.setAside === true);
+        return { ok: true };
+      } catch (err) {
         return reply.code(409).send({ error: err instanceof Error ? err.message : String(err) });
       }
     },

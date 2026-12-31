@@ -191,6 +191,7 @@ export class SessionTerminalService implements TranscriptWriter {
 
   status(sessionId: string): TerminalStatus {
     const p = this.procs.get(sessionId);
+    const conversation = this.conversationOf(sessionId);
     return {
       sessionId,
       open: !!p,
@@ -202,6 +203,7 @@ export class SessionTerminalService implements TranscriptWriter {
       blockedReason: this.blockedReason(sessionId),
       elevated: p?.elevated ?? false,
       elevatedBlockedReason: this.elevatedBlockedReason(sessionId),
+      movedTo: conversation === sessionId ? null : conversation,
     };
   }
 
@@ -314,6 +316,30 @@ export class SessionTerminalService implements TranscriptWriter {
 
   write(sessionId: string, data: string): void {
     this.procs.get(sessionId)?.prompt.type(data);
+  }
+
+  /**
+   * Sends a prompt through the terminal's own prompt box. Throws the reason when
+   * it cannot, in the words the page shows ([PromptBox.send]).
+   */
+  async sendPrompt(sessionId: string, text: string, setAside: boolean): Promise<void> {
+    const p = this.procs.get(sessionId);
+    if (!p?.screen.running) throw new Error('No terminal is open for this session.');
+    if (this.conversationOf(sessionId) !== sessionId) {
+      throw new Error('This terminal is on another conversation now. Open it to write there.');
+    }
+    // A question with a draft under it: setting the draft aside would hand the
+    // keys to the question. With the box empty the file is only behind.
+    if (p.prompt.status.state !== 'empty' && this.liveEntryOf(p)?.status === 'waiting') {
+      throw new Error('Claude is waiting for an answer in the terminal.');
+    }
+    try {
+      await p.prompt.send(text, setAside);
+      log.info(`prompt of ${String(text.length)} characters sent to the terminal for ${sessionId}`);
+    } catch (err) {
+      log.warn(`prompt not sent to the terminal for ${sessionId}`, err);
+      throw err;
+    }
   }
 
   resize(sessionId: string, cols: number, rows: number): void {

@@ -1987,6 +1987,12 @@ export interface TerminalStatus {
    * up for another copy of the app. Null when it can.
    */
   elevatedBlockedReason: string | null;
+  /**
+   * The conversation the CLI is on now, when it is no longer this session: a
+   * `/clear` or a `/resume` moves it to another one, in the same terminal. What
+   * is written there goes to that one.
+   */
+  movedTo: string | null;
 }
 
 /**
