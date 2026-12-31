@@ -1996,13 +1996,13 @@ export interface TerminalStatus {
 }
 
 /**
- * What the prompt box of the CLI in a terminal is doing: `empty` and it can be
- * written in, `draft` and somebody already has, `absent` when the screen is
- * showing something else (a permission, a menu, the transcript) or is not one the
- * app can read.
+ * What the prompt box of the CLI in a terminal is doing: `starting` until it is
+ * first drawn, `empty` and it can be written in, `draft` and somebody already
+ * has, `absent` when the screen is showing something else (a permission, a menu,
+ * the transcript) or is not one the app can read.
  */
 export interface PromptBoxStatus {
-  state: 'empty' | 'draft' | 'absent';
+  state: 'starting' | 'empty' | 'draft' | 'absent';
   /** A draft is already set aside in the CLI, which keeps only one. */
   stashed: boolean;
 }

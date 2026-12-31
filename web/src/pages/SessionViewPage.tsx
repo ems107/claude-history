@@ -104,6 +104,35 @@ import {
 const FALLBACK_COLOR = 'hsl(0 0% 55%)';
 /** Stable identity while the conversation loads, so the fold state is not rebuilt. */
 const EMPTY_TURNS: Turn[] = [];
+/** How long an echo outlives a terminal that has stopped and never wrote it down. */
+const ECHO_MS = 10_000;
+/** A prompt sent from here, drawn until the transcript has it. */
+interface PendingPrompt {
+  text: string;
+  at: number;
+  /** Sent while a turn was in flight, so it waits for that one to end. */
+  queued: boolean;
+  /** How many times the conversation already said the same when it was sent. */
+  seen: number;
+}
+
+const saidAs = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+/** Everything the user has said in a conversation, and how many times. */
+function timesSaid(turns: Turn[]): Map<string, number> {
+  const said = new Map<string, number>();
+  for (const turn of turns) {
+    for (const item of turn.items) {
+      if (item.role !== 'user') continue;
+      for (const block of item.blocks) {
+        if (block.kind !== 'text' && block.kind !== 'command') continue;
+        const text = saidAs(block.text);
+        said.set(text, (said.get(text) ?? 0) + 1);
+      }
+    }
+  }
+  return said;
+}
 const NO_OPEN_TASKS: OpenTask[] = [];
 const EMPTY_AGENTS: SubagentMeta[] = [];
 /** How often the running-agent rule re-reads the clock. See `now` below. */
@@ -311,11 +340,15 @@ export function SessionViewPage() {
     );
   }, []);
   /**
-   * Prompts sent from the composer that the transcript has not caught up with.
+   * Prompts sent from this page that the transcript has not caught up with.
    * `at` is when it was accepted, which is also when the turn really began —
    * the indicator counts from it while the server's own figure is in flight.
    */
-  const [pending, setPending] = useState<{ text: string; at: number }[]>([]);
+  const [pending, setPending] = useState<PendingPrompt[]>([]);
+  // The route is one for every session, and an echo is of the one it was sent to.
+  useEffect(() => setPending([]), [id]);
+  /** One of them began a turn, rather than waiting for the one in flight to end. */
+  const echoing = pending.some((p) => !p.queued);
   /**
    * Shared with the Composer through the query key — one request, two readers.
    * The page needs it for the working indicator, because a `--print` process
@@ -709,8 +742,10 @@ export function SessionViewPage() {
   /**
    * Drop an echoed prompt as soon as the real one arrives, matched on its text
    * — the transcript line has a uuid we never saw, so there is nothing else to
-   * match on. A failed turn clears the lot: the process is gone and no line is
-   * coming, and an echo left on screen would claim a message that never landed.
+   * match on — and on being said once more than when it was sent, or a second
+   * "go on" would be taken for the first. A failed turn clears the lot: the
+   * process is gone and no line is coming, and an echo left on screen would
+   * claim a message that never landed.
    */
   const turnsData = session?.turns;
   const chatState = chat.data?.state;
@@ -721,20 +756,35 @@ export function SessionViewPage() {
       return;
     }
     if (!turnsData) return;
-    const said = new Set<string>();
-    for (const turn of turnsData) {
-      for (const item of turn.items) {
-        if (item.role !== 'user') continue;
-        for (const block of item.blocks) {
-          if (block.kind === 'text' || block.kind === 'command') said.add(block.text.trim());
-        }
-      }
-    }
+    const said = timesSaid(turnsData);
     setPending((prev) => {
-      const next = prev.filter((p) => !said.has(p.text.trim()));
+      const arrived = new Map<string, number>();
+      const next: PendingPrompt[] = [];
+      for (const p of prev) {
+        const text = saidAs(p.text);
+        const before = arrived.get(text) ?? 0;
+        if ((said.get(text) ?? 0) > p.seen + before) arrived.set(text, before + 1);
+        else next.push(before > 0 ? { ...p, seen: p.seen + before } : p);
+      }
       return next.length === prev.length ? prev : next;
     });
   }, [turnsData, chatState, pending.length]);
+  /**
+   * And once the CLI in the terminal has stopped without writing it down: a hook
+   * can refuse a prompt, and one still queued can be taken back in the terminal.
+   */
+  const terminalStopped =
+    terminalMode && live.data !== undefined && !live.data.some((l) => l.sessionId === id && !LIVE_STOPPED.includes(l.status));
+  useEffect(() => {
+    if (pending.length === 0 || !terminalStopped) return;
+    const t = window.setInterval(() => {
+      setPending((prev) => {
+        const next = prev.filter((p) => Date.now() - p.at < ECHO_MS);
+        return next.length === prev.length ? prev : next;
+      });
+    }, 1_000);
+    return () => window.clearInterval(t);
+  }, [pending.length, terminalStopped]);
 
   // Above the early returns (hooks are not optional) and above TurnList: the
   // header buttons need to know whether anything is left to fold or unfold.
@@ -1302,6 +1352,9 @@ export function SessionViewPage() {
         busySince: Number.isNaN(turnStarted) ? null : turnStarted,
       };
     }
+    const own = live.data?.find((l) => l.sessionId === id) ?? null;
+    // A terminal says how it is, and a prompt sent while it worked began nothing.
+    if (chat.data?.turnStartedAt == null && (isWorking(own) || isWaiting(own))) return own;
     // The server's figure when it has arrived, and until then the moment the
     // prompt was accepted. Waiting for the round trip left the indicator dark
     // for about a second after the click, which on a short turn is most of it —
@@ -1320,7 +1373,7 @@ export function SessionViewPage() {
         busySince,
       };
     }
-    return live.data?.find((l) => l.sessionId === id) ?? null;
+    return own;
     // The question's two SCALARS, not the object: its identity changes on every
     // refetch of the status, and this memo feeds a memoised TurnList — an object
     // dep would redraw the whole conversation for a payload that said nothing new.
@@ -1448,7 +1501,7 @@ export function SessionViewPage() {
    */
   const workingFooter = useMemo(
     () =>
-      pending.length === 0 && isWorking(liveInfo) ? (
+      !echoing && isWorking(liveInfo) ? (
         <WorkingIndicator since={flipOf(liveInfo)} activity={activity} outstanding={outstanding} />
       ) : /**
        * A dialog is on screen — a permission, a question, a plan to approve —
@@ -1458,7 +1511,7 @@ export function SessionViewPage() {
        * dialog has been standing: `flipOf`, normally the busy→waiting flip.
        * What else re-stamps it is in AI_TRANSCRIPTS.md.
        */
-      pending.length === 0 && isWaiting(liveInfo) ? (
+      !echoing && isWaiting(liveInfo) ? (
         <WorkingIndicator
           since={flipOf(liveInfo)}
           activity={activity}
@@ -1481,14 +1534,14 @@ export function SessionViewPage() {
        * inside their transcripts is in THEIR drawers, and `activity` describes
        * the parent's last turn, which is precisely the turn that already ended.
        */
-      pending.length === 0 && outstanding !== null ? (
+      !echoing && outstanding !== null ? (
         <WorkingIndicator
           offTurn={LIVE_STOPPED.includes(liveInfo?.status ?? '') ? 'idle' : 'unknown'}
           since={outstandingSince}
           outstanding={outstanding}
         />
       ) : undefined,
-    [pending.length, liveInfo, activity, outstanding, outstandingSince],
+    [echoing, liveInfo, activity, outstanding, outstandingSince],
   );
   /**
    * The follow-the-end pill. Keyed on the session id, so opening another one
@@ -1512,7 +1565,8 @@ export function SessionViewPage() {
    * hundred pixels of nothing. It only climbs above the panel when the column
    * has grown enough to leave it nowhere to stand, which in practice means the
    * `Full` width. Measured, never assumed: `rightGap` is the real distance from
-   * the panel's right edge to the scroller's.
+   * the panel's right edge to the scroller's. With no terminal too, whose place
+   * the input and the bar that starts one fill just the same.
    */
   const pillLift = mobile
     ? // On a phone there is no gutter to float in: the conversation is the whole
@@ -1520,7 +1574,7 @@ export function SessionViewPage() {
       // Which is also what frees the composer's action row from reserving 120px
       // of a 360px screen for a pill that is no longer over it.
       follow.footerHeight
-    : terminalMode && terminalLayout.open && !terminalLayout.full && terminalLayout.rightGap < PILL_CORNER_PX
+    : terminalMode && !terminalLayout.full && terminalLayout.rightGap < PILL_CORNER_PX
       ? terminalLayout.height
       : 0;
   /**
@@ -1543,18 +1597,33 @@ export function SessionViewPage() {
   const pendingTurns = useMemo(
     () =>
       pending.map((p, i) => (
-        <PendingTurn key={`${p.at}:${i}`} text={p.text}>
+        <PendingTurn key={`${p.at}:${i}`} text={p.text} queued={p.queued}>
           {/* `activity` too, and it draws nothing here on purpose: while the echo
               stands, the last turn in the transcript is the PREVIOUS one, whose
               messages are all older than this turn's start and are filtered out
               by exactly the test that keeps the figures inside their own turn. */}
-          {i === pending.length - 1 && isWorking(liveInfo) ? (
+          {i === pending.length - 1 && !p.queued && isWorking(liveInfo) ? (
             <WorkingIndicator since={flipOf(liveInfo)} activity={activity} />
           ) : null}
         </PendingTurn>
       )),
     [pending, liveInfo, activity],
   );
+
+  const sentFromHere = (text: string): void => {
+    if (!follow.following) follow.toggle();
+    // A command and a shell line are not written down as what was sent.
+    if (/^[/!]/.test(text)) return;
+    setPending((prev) => [
+      ...prev,
+      {
+        text,
+        at: Date.now(),
+        queued: isWorking(liveInfo) || isWaiting(liveInfo),
+        seen: timesSaid(session?.turns ?? EMPTY_TURNS).get(saidAs(text)) ?? 0,
+      },
+    ]);
+  };
 
   if (!session && (detail.isLoading || chat.isLoading)) {
     return <div className="p-8 text-[var(--text-dim)]">Parsing conversation…</div>;
@@ -2003,11 +2072,11 @@ export function SessionViewPage() {
                     {terminalMode ? (
                       <SessionTerminal
                         sessionId={id}
-                        columnWidth={mobile ? undefined : columnWidth}
                         autoFocus={handedOver}
                         onLayout={onTerminalLayout}
                         live={liveInfo}
                         yieldTo={lookingAt}
+                        onPrompt={sentFromHere}
                       />
                     ) : (
                       <Composer
@@ -2018,7 +2087,7 @@ export function SessionViewPage() {
                         // has been lifted clear of the box entirely (`pillLift`) and
                         // the reservation would only cost a third of the row.
                         columnWidth={mobile ? undefined : columnWidth}
-                        onSent={(text) => setPending((prev) => [...prev, { text, at: Date.now() }])}
+                        onSent={sentFromHere}
                         lastModel={lastAnswer?.model ?? null}
                         lastEffort={lastAnswer?.effort ?? null}
                         lastMode={lastMode}

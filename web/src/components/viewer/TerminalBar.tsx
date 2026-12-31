@@ -59,14 +59,11 @@ export function Folder({ cwd }: { cwd: string | null }) {
 export function StartTerminalBar({
   cwd,
   starting,
-  paddingRight,
   onStart,
   onStartElevated,
 }: {
   cwd: string | null;
   starting: boolean;
-  /** For the follow pill, where the column reaches the window's edge. */
-  paddingRight?: string;
   onStart: () => void;
   /**
    * Absent where administrator terminals cannot start. They are off until somebody
@@ -75,7 +72,7 @@ export function StartTerminalBar({
   onStartElevated?: () => void;
 }) {
   return (
-    <div className={`${barClass} rounded-lg border border-[var(--border)]`} style={{ paddingRight }}>
+    <div className={`${barClass} rounded-lg border border-[var(--border)]`}>
       <TerminalTile dot={null} small />
       <span className="shrink-0 text-[13px] font-medium text-[var(--text)]">{starting ? 'Starting Claude…' : 'Terminal closed'}</span>
       <Folder cwd={cwd} />

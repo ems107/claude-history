@@ -120,6 +120,14 @@ const STEP_MS = 4_000;
 /** How long a box that is not there is given to come back: the CLI may be half way through a frame. */
 const BLINK_MS = 600;
 
+/**
+ * A CLI that has drawn something and then nothing for this long is not on its way
+ * to the prompt: it is asking something first, like whether to trust the folder.
+ */
+const START_QUIET_MS = 4_000;
+/** The most a CLI is waited for, a long conversation to resume included. */
+const START_MS = 60_000;
+
 const SET_ASIDE = '\u0013';
 
 const NOT_THERE = 'The terminal is not at the prompt. Open it to see what it is showing.';
@@ -135,13 +143,16 @@ const HAS_DRAFT = 'There is already text written in the terminal.';
  */
 export class PromptBox {
   private readonly term: Terminal;
-  private published: PromptBoxStatus = { state: 'absent', stashed: false };
+  private published: PromptBoxStatus = { state: 'starting', stashed: false };
   /** The last reading that differed from what is published ([refresh]). */
   private candidate: PromptBoxStatus | null = null;
   private timer: NodeJS.Timeout | null = null;
+  /** Neither drawn yet nor given up on. */
+  private starting = true;
+  private quiet: NodeJS.Timeout | null = null;
   private sending = false;
-  /** What was typed in a browser while a prompt was on its way in. */
-  private readonly held: string[] = [];
+  /** What was typed in a browser while a prompt was on its way in, or null while none is. */
+  private held: string[] | null = null;
 
   constructor(
     private readonly screen: TerminalScreen,
@@ -152,7 +163,15 @@ export class PromptBox {
     // in another column here.
     this.term.loadAddon(new addonUnicode11.Unicode11Addon());
     this.term.unicode.activeVersion = '11';
-    screen.onOutput = (data) => this.term.write(data, () => this.schedule());
+    screen.onOutput = (data) => {
+      this.term.write(data, () => this.schedule());
+      if (!this.starting) return;
+      if (this.quiet) clearTimeout(this.quiet);
+      this.quiet = setTimeout(() => {
+        this.started();
+        this.schedule();
+      }, START_QUIET_MS);
+    };
     screen.onResize = ({ cols, rows }) => {
       this.term.resize(cols, rows);
       this.schedule();
@@ -165,7 +184,7 @@ export class PromptBox {
 
   /** Keys from a browser: held while a prompt is on its way in, or they would land in the middle of it. */
   type(data: string): void {
-    if (this.sending) this.held.push(data);
+    if (this.held) this.held.push(data);
     else this.screen.write(data);
   }
 
@@ -181,6 +200,10 @@ export class PromptBox {
     if (this.sending) throw new Error('Another message is being sent to this terminal.');
     this.sending = true;
     try {
+      // One that is still starting is waited for: this can be what started it. The
+      // keys are not held meanwhile, or nobody could answer what it asks first.
+      if (this.starting) await this.until((box) => box !== null || !this.starting, START_MS);
+      this.held = [];
       await this.until((box) => box !== null, BLINK_MS);
       const before = this.read();
       if (!before) throw new Error(NOT_THERE);
@@ -204,7 +227,9 @@ export class PromptBox {
       }
     } finally {
       this.sending = false;
-      for (const data of this.held.splice(0)) this.screen.write(data);
+      const held = this.held ?? [];
+      this.held = null;
+      for (const data of held) this.screen.write(data);
     }
   }
 
@@ -213,11 +238,20 @@ export class PromptBox {
     this.screen.onResize = null;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    this.started();
     this.term.dispose();
   }
 
   private read(): PromptBoxReading | null {
-    return this.screen.running ? readPromptBox(this.term, this.screen.cursorShown) : null;
+    const box = this.screen.running ? readPromptBox(this.term, this.screen.cursorShown) : null;
+    if (box) this.started();
+    return box;
+  }
+
+  private started(): void {
+    this.starting = false;
+    if (this.quiet) clearTimeout(this.quiet);
+    this.quiet = null;
   }
 
   /** Waits for the box to be as asked, and says whether it ever was. */
@@ -241,7 +275,7 @@ export class PromptBox {
   private refresh(): void {
     const box = this.read();
     const now: PromptBoxStatus = {
-      state: box === null ? 'absent' : box.empty ? 'empty' : 'draft',
+      state: box ? (box.empty ? 'empty' : 'draft') : this.starting ? 'starting' : 'absent',
       stashed: box?.stashed ?? false,
     };
     if (same(now, this.published)) {
