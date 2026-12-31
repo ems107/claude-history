@@ -28,6 +28,7 @@ import { isRec, num, replayFilter, safeParse, str, streamLines, type RawLine } f
 import { costDriverTracker, sessionDriverCollector } from '@claude-history/shared';
 import { feedCostDrivers } from './costDriverFeed.ts';
 import { announcesContext } from './loadedContext.ts';
+import { messageCounter } from './messageCounter.ts';
 import { requestReader } from './requests.ts';
 import { subagentDirs } from './scanner.ts';
 import { taskReader } from './taskReader.ts';
@@ -637,6 +638,8 @@ export interface ParsedTranscript {
   requests: RequestTables;
   costDrivers: SessionCostDrivers;
   openTasks: OpenTask[];
+  /** See `SessionDetail.tally`. */
+  tally: number;
 }
 
 /**
@@ -1148,6 +1151,7 @@ export async function parseTranscript(
   const isReplay = replayFilter();
   const requests = requestReader();
   const tasks = taskReader();
+  const messages = messageCounter();
   const drivers = costDriverTracker();
   const driverTotals = sessionDriverCollector();
   let current: Turn | null = null;
@@ -1312,6 +1316,7 @@ export async function parseTranscript(
     // append its text to it a second time.
     if (isReplay(o)) continue;
     tasks.read(o);
+    messages.read(o);
     // What made the session expensive, read off the same lines as the
     // enricher reads them — see `feedCostDrivers`.
     feedCostDrivers(drivers, o, line);
@@ -1817,5 +1822,6 @@ export async function parseTranscript(
     requests: requests.tables(),
     costDrivers: driverTotals.result(drivers.alwaysOnTokens()),
     openTasks: tasks.open(),
+    tally: messages.prompts() + messages.answers(),
   };
 }

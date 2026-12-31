@@ -571,8 +571,8 @@ export class SessionIndex {
    */
   async refreshSummary(s: ScannedSession): Promise<void> {
     try {
-      const prev = this.sessions.get(s.id);
       const next = await summarizeSession(s, this.history.sessionProject);
+      const prev = this.sessions.get(s.id);
       if (prev?.enrichment) next.enrichment = prev.enrichment;
       if (prev && prev.descendants.length > 0) next.descendants = prev.descendants;
       this.sessions.set(s.id, next);
@@ -639,8 +639,7 @@ export class SessionIndex {
   }
 
   async enrichOne(s: ScannedSession): Promise<void> {
-    const summary = this.sessions.get(s.id);
-    if (!summary) return;
+    if (!this.sessions.has(s.id)) return;
     const key: CacheKey = { size: s.sizeBytes, mtimeMs: s.mtimeMs };
     try {
       let enriched = await this.cache.loadEntry<EnrichedEntry>('enriched', s.id, key);
@@ -654,6 +653,10 @@ export class SessionIndex {
         await this.cache.saveEntry('enriched', s.id, enriched);
         await this.cache.saveEntry('text', s.id, { ...key, blocks: data.searchBlocks } satisfies TextEntry);
       }
+      // Looked up now and not before the read: a line written meanwhile has put
+      // another summary in its place, and figures left on the old one are lost.
+      const summary = this.sessions.get(s.id);
+      if (!summary) return;
       summary.enrichment = enriched.enrichment;
       this.linkFork(s.id, enriched.enrichment.forkedFrom);
       this.events.emit('session-updated', s.id);

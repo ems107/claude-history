@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
-import { messageTally } from '@claude-history/shared';
 import type { SessionIndex } from './index.ts';
+import type { SessionDetails } from './sessionDetails.ts';
 
 /**
  * Which sessions have been READ, and how much of each — what the count on a
@@ -33,11 +33,12 @@ import type { SessionIndex } from './index.ts';
  * costs nothing anybody can name: every session simply reads as "nothing new"
  * until it is opened again.
  *
- * ## The unit lives in `shared`
+ * ## One ruler
  *
- * `messageTally` is written once and used twice — here, to stamp a mark, and in
- * the browser, to subtract it from what a row is showing. A count measured with
- * one ruler and drawn with another is off by whatever the two disagree about.
+ * A mark is the `tally` of a conversation, and the browser subtracts it from the
+ * `messageTally` of a summary. Both are counted by `messageCounter`: measured
+ * with one ruler and drawn with another, a count is off by whatever the two
+ * disagree about.
  */
 export class ReadMarksService {
   readonly events = new EventEmitter();
@@ -45,7 +46,10 @@ export class ReadMarksService {
   /** sessionId → the tally that session held when it was last read. */
   private readonly marks = new Map<string, number>();
 
-  constructor(private readonly index: SessionIndex) {
+  constructor(
+    private readonly index: SessionIndex,
+    private readonly details: SessionDetails,
+  ) {
     this.events.setMaxListeners(100); // one listener per SSE client
   }
 
@@ -53,19 +57,22 @@ export class ReadMarksService {
    * "I have read this session."
    *
    * The tally is taken HERE rather than sent by the caller: a browser posting a
-   * number is a browser that can post any number, and the index already holds
-   * the summary this would be read off. A session with no enrichment yet takes
-   * no mark at all — there is no honest figure to stamp, and inventing one is
-   * the exact mistake `messageTally` returns null to prevent.
+   * number is a browser that can post any number, and this process knows what it
+   * sent. That is the figure, and not the summary's: a big session at work is
+   * enriched seconds after it is drawn, and a mark taken from there would call
+   * unread, on the way back to the list, what was just on screen.
+   *
+   * A process that has sent nothing yet reads the conversation to know: after a
+   * restart, a page back from the browser's cache says this without asking for
+   * it again.
    *
    * Silent when nothing moves: the session view says this on every growth of the
    * conversation it is showing, and an event per line would have every open
    * window refetch for nothing.
    */
-  read(sessionId: string): boolean {
-    const summary = this.index.get(sessionId);
-    if (!summary) return false;
-    const tally = messageTally(summary);
+  async read(sessionId: string): Promise<boolean> {
+    if (this.details.tallyShown(sessionId) === null) await this.details.read(sessionId);
+    const tally = this.details.tallyShown(sessionId);
     if (tally === null || this.marks.get(sessionId) === tally) return false;
     this.marks.set(sessionId, tally);
     this.changed();

@@ -1335,6 +1335,8 @@ export interface SessionDetail {
   costDrivers: SessionCostDrivers;
   /** The same list `SessionEnrichment.openTasks` holds, off this parse — which never trails the conversation it is drawn under. */
   openTasks: OpenTask[];
+  /** `messageTally` of what this holds. The summary's own can be seconds behind it, and what somebody read is this. */
+  tally: number;
 }
 
 export interface SubagentDetail {

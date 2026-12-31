@@ -34,6 +34,8 @@ interface Kept {
 export class SessionDetails {
   private readonly running = new Map<string, Running>();
   private readonly kept = new Map<string, Kept>();
+  /** How many messages each conversation had when it was last sent. */
+  private readonly tallies = new Map<string, number>();
 
   constructor(
     private readonly index: SessionIndex,
@@ -71,6 +73,7 @@ export class SessionDetails {
       const summary = this.index.get(id);
       if (!summary) return null;
       linkWorkflowCalls(subagents, parsed.turns);
+      this.tallies.set(id, parsed.tally);
       const { forkedFrom, prLinks, ...conversation } = parsed;
       return {
         ...conversation,
@@ -84,6 +87,11 @@ export class SessionDetails {
         prLinks: prLinks.length > 0 ? prLinks : (summary.enrichment?.prLinks ?? []),
       };
     }
+  }
+
+  /** What a reader of this session has been shown, or null when nobody has opened it. */
+  tallyShown(id: string): number | null {
+    return this.tallies.get(id) ?? null;
   }
 
   private start(id: string, key: string, filePath: string, agentIdByToolUse: Map<string, string>): Promise<ParsedTranscript> {

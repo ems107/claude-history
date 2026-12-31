@@ -80,5 +80,6 @@ export function draftSessionDetail(id: string, cwd: string | null): SessionDetai
     requests: { shapes: {}, betas: {} },
     costDrivers: { ...emptyDriverUsage(), alwaysOnTokens: 0, counts: { longContext: 0, maxEffort: 0, alwaysOn: 0, largeResults: 0 }, largeResultList: [] },
     openTasks: [],
+    tally: 0,
   };
 }

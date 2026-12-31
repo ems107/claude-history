@@ -1612,6 +1612,12 @@ with the ring turning:
   behind, so a turn of thirty tool calls costs one round trip and not a render's
   worth — and the server takes the tally itself rather than believing a number a
   browser sent it.
+- **The mark is the tally of the CONVERSATION that was sent, not of the summary**
+  (`SessionDetail.tally`). The enrichment behind the summary can be seconds late
+  on a big session at work ([AI_ARCHITECTURE.md](AI_ARCHITECTURE.md#a-session-is-read-once-at-a-time)),
+  so a mark taken from it called unread, back on the list, the answer just read.
+  Both full reads count with `messageCounter`, or the subtraction would be
+  between two rulers.
 - **The mark lives in the SERVER, and that is the whole of why F5 keeps the
   count.** It was a module store in the page first, which was wrong for one plain
   reason: a reload lost it, while the bell beside it on the same row came

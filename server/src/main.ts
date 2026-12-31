@@ -75,13 +75,14 @@ async function main(): Promise<void> {
   // built — it seeds itself from what is already running.
   const notifications = new NotificationsService(config, index, chat);
   // Nothing to start: it has no source of its own to watch, only readers.
-  const readMarks = new ReadMarksService(index);
+  const details = new SessionDetails(index, config.projectsDir);
+  const readMarks = new ReadMarksService(index, details);
   const git = new GitService(index, new GitUndoStore(config.gitUndoDir));
   const app = await buildApp({
     config,
     bind,
     index,
-    details: new SessionDetails(index, config.projectsDir),
+    details,
     search,
     deepSearch,
     updates,

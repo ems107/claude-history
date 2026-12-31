@@ -25,7 +25,7 @@ export function registerReadMarkRoutes(app: FastifyInstance, ctx: AppContext): v
   app.post('/api/sessions/:id/read', async (request, reply: FastifyReply) => {
     const { id } = request.params as { id: string };
     if (!ctx.index.get(id)) return reply.code(404).send({ error: 'Unknown session.' });
-    ctx.readMarks.read(id);
+    await ctx.readMarks.read(id);
     return { marks: ctx.readMarks.list() } satisfies ReadMarksResponse;
   });
 }

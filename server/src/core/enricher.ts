@@ -12,13 +12,14 @@ import type {
 } from '@claude-history/shared';
 import { addDrivers, costDriverTracker, emptyDriverUsage, recacheOf, requestChanges } from '@claude-history/shared';
 import { isRec, num, replayFilter, safeParse, str, streamLines } from './jsonl.ts';
+import { messageCounter } from './messageCounter.ts';
 import { planFeedback, planTitle, toMessageUsage, toolIntent } from './parser.ts';
 import { feedCostDrivers } from './costDriverFeed.ts';
 import { requestReader } from './requests.ts';
 import { subagentDirs } from './scanner.ts';
 import { taskReader } from './taskReader.ts';
 import { INTENT_ROLE, PLAN_ROLE, RECAP_ROLE, RECAP_SUBTYPE, systemChars } from './searchText.ts';
-import { extractPrompt, injectedOrigin, queuedPrompt, thinkingKind } from './summarizer.ts';
+import { thinkingKind } from './summarizer.ts';
 
 // It moved to `shared` when the viewer grew a search of its own over a corpus
 // this file never produces; re-exported so the modules written against it here
@@ -186,8 +187,7 @@ export async function enrichSession(
   const prSeen = new Set<string>();
   const daily: Record<string, DailyUsage> = {};
   const isReplay = replayFilter();
-  let userMessageCount = 0;
-  let assistantMessageCount = 0;
+  const messages = messageCounter();
   let toolUseCount = 0;
   let compactionCount = 0;
   // The previous REQUEST, for the cache arithmetic — see `shared/src/recache.ts`.
@@ -262,24 +262,14 @@ export async function enrichSession(
     const promptId = str(o.promptId);
     if (promptId) promptIds.add(promptId);
 
+    const prompt = messages.read(o);
+    if (prompt) {
+      const day = dayOf(o);
+      if (day && !carried) dayBucket(day).prompts++;
+      searchBlocks.push({ uuid: str(o.uuid), role: 'user', text: prompt.text, when: str(o.timestamp) });
+    }
+
     if (type === 'user') {
-      // A line Claude Code injected (a background command reporting back) is not
-      // a prompt and is not indexed: it is tool output wearing the user role, and
-      // tool output never enters the corpus — see docs/AI_SEARCH.md.
-      if (
-        o.isMeta !== true &&
-        isRec(o.message) &&
-        typeof o.message.content === 'string' &&
-        injectedOrigin(o) === null
-      ) {
-        const prompt = extractPrompt(o.message.content);
-        if (prompt) {
-          userMessageCount++;
-          const day = dayOf(o);
-          if (day && !carried) dayBucket(day).prompts++;
-          searchBlocks.push({ uuid: str(o.uuid), role: 'user', text: prompt.text, when: str(o.timestamp) });
-        }
-      }
       // The verdict on a plan comes back on the result line, which is a `user`
       // line carrying an array. Both flavours are read the way `toPlanOutcome`
       // reads them: the TYPE of `toolUseResult` is the answer.
@@ -302,20 +292,6 @@ export async function enrichSession(
           }
         }
       }
-    } else if (type === 'attachment') {
-      // A prompt typed while Claude was working arrives in its own envelope and
-      // nowhere else (see `queuedPrompt`), so it has to be counted and indexed
-      // from here or it is a prompt no search can reach: 4 in this corpus, one
-      // of which the Prompts page listed — `history.jsonl` keeps them — while
-      // its own session showed nothing.
-      const typed = queuedPrompt(o);
-      const prompt = typed ? extractPrompt(typed) : null;
-      if (prompt) {
-        userMessageCount++;
-        const day = dayOf(o);
-        if (day && !carried) dayBucket(day).prompts++;
-        searchBlocks.push({ uuid: str(o.uuid), role: 'user', text: prompt.text, when: str(o.timestamp) });
-      }
     } else if (type === 'assistant' && isRec(o.message)) {
       const model = str(o.message.model);
       const messageId = str(o.message.id);
@@ -323,7 +299,6 @@ export async function enrichSession(
       const lineTime = str(o.timestamp) ? Date.parse(str(o.timestamp) as string) : null;
       if (messageId && !seenMessageIds.has(messageId)) {
         seenMessageIds.add(messageId);
-        assistantMessageCount++;
         if (model && model !== '<synthetic>' && isRec(o.message.usage)) {
           // The parser's own reading of the line, TTL split included, so the
           // totals stay exactly what the per-message pills add up to.
@@ -481,8 +456,8 @@ export async function enrichSession(
 
   return {
     enrichment: {
-      userMessageCount,
-      assistantMessageCount,
+      userMessageCount: messages.prompts(),
+      assistantMessageCount: messages.answers(),
       toolUseCount,
       turnCount: promptIds.size,
       compactionCount,

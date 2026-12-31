@@ -5,7 +5,6 @@ import {
   LIVE_STOPPED,
   LIVE_WAITING,
   MAX_STAT_PATHS,
-  messageTally,
   runningTasks,
   type ChatPermissionMode,
   type LiveInfo,
@@ -294,7 +293,7 @@ export function SessionViewPage() {
    * moment the focus arrives, so does the mark.
    */
   const readMarks = useReadMarks();
-  const tally = detail.data ? messageTally(detail.data.summary) : null;
+  const tally = detail.data?.tally ?? null;
   const marked = id ? readMarks.data?.marks[id] : undefined;
   useEffect(() => {
     if (!id || !atWindow || tally === null || marked === tally) return;

@@ -2,7 +2,7 @@
 // sides have to agree on.
 //
 // The server keeps the marks (`core/readMarks.ts`) and stamps one with the
-// tally a session held at the moment it was read; the browser subtracts that
+// tally of the conversation it sent to be read (`SessionDetail.tally`); the browser subtracts that
 // from the tally the row is showing now. Two places, one function, or the count
 // would be measured with one ruler and drawn with another.
 
