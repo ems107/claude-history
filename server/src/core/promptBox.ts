@@ -103,11 +103,11 @@ export function holdsPrompt(box: PromptBoxReading, text: string): boolean {
 /** Is `text` all the box holds, to the last symbol? A mark for a paste, or a box that hides its start, cannot say. */
 function holdsExactly(box: PromptBoxReading, text: string): boolean {
   const solid = (s: string): string => s.normalize('NFC').replace(/\s+/g, '');
-  return !box.scrolled && solid(box.text) === solid(text);
+  return !box.scrolled && box.text.search(TOKEN_RE) < 0 && solid(box.text) === solid(text);
 }
 
-/** What ends the CLI when it is sent. */
-const ENDS_IT_RE = /^(?:\/(?:exit|quit)|exit|quit|:w?q!?)$/i;
+/** What can end the CLI when it is sent: any command, and the words that are one without the `/`. */
+const CAN_END_IT_RE = /^(?:\/|(?:exit|quit|:w?q!?)$)/i;
 
 /**
  * What is safe to paste: no control character but the tab and the line break. An
@@ -221,8 +221,8 @@ export class PromptBox {
       const left = this.left;
       this.left = null;
       // Already written there: it only needs the Enter. Set aside, it would come
-      // back as a second copy.
-      if (holdsExactly(before, text) || (left?.text === text && left.shown === before.text)) {
+      // back as a second copy. One that ends in a `\` needs the space it is pasted with.
+      if ((holdsExactly(before, text) && !text.endsWith('\\')) || (left?.text === text && left.shown === before.text)) {
         await this.enter(text);
         return;
       }
@@ -263,22 +263,25 @@ export class PromptBox {
     this.screen.write('\r');
     const deadline = Date.now() + STEP_MS;
     let goneSince: number | null = null;
+    let shown = '';
     while (Date.now() < deadline || goneSince !== null) {
       if (!this.screen.running) {
-        if (ENDS_IT_RE.test(text) && this.screen.exit?.code === 0) return;
+        if (CAN_END_IT_RE.test(text) && this.screen.exit?.code === 0) return;
         throw new Error('Claude ended before it took the message.');
       }
       const box = this.read();
       if (box) {
         goneSince = null;
         if (!holdsPrompt(box, text) || (stashed && !box.stashed)) return;
+        shown = box.text;
       } else {
         goneSince ??= Date.now();
         if (Date.now() - goneSince >= BLINK_MS) return;
       }
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
-    const shown = this.read()?.text;
+    // What was just checked, and not a new reading: by now it can be somebody
+    // else's draft, back in its place.
     if (shown) this.left = { text, shown };
     throw new Error('The message is written in the terminal, but it was not sent. Open it to send it.');
   }
