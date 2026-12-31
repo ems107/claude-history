@@ -58,6 +58,8 @@ Every shape it lists was written by no older version here. For each one:
 
 "First seen" is not "introduced" — it depends on what was used here and on what retention has swept — so it places an entry; it does not prove one.
 
+**And the prompt box is looked at, every round**: the first two points of check 80 ([Verifying a change](../../../docs/AI_TESTING.md#running-claude)) with the installed version. The app finds it by how the CLI draws it, no changelog says when that changes, and what a change leaves is an input that refuses everything.
+
 ## 5. When the two are not enough
 
 Only for what is still unclear: the official docs (the `claude-code-guide` subagent), or the CLI bundle itself, as the area docs already do when they cite a version ("read out of the 2.1.239 binary"). Never as the first source; it is the slowest one.

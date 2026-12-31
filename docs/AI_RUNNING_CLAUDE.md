@@ -1,6 +1,6 @@
 # Running Claude: usage, auto-reload, the composer and the embedded terminal
 
-**Load this when:** you touch `core/usage.ts`, `core/autoReload.ts`, `core/sessionChat.ts`, `core/sessionTerminal.ts`, `core/terminalScreen.ts`, `core/shells.ts`, `core/elevatedHost.ts`, `elevated/`, `core/writerGuard.ts`, the usage widget, the auto-reload panel, the composer or the terminal — i.e. anything that talks to Anthropic or spawns a `claude` process.
+**Load this when:** you touch `core/usage.ts`, `core/autoReload.ts`, `core/sessionChat.ts`, `core/sessionTerminal.ts`, `core/terminalScreen.ts`, `core/promptBox.ts`, `core/shells.ts`, `core/elevatedHost.ts`, `elevated/`, `core/writerGuard.ts`, the usage widget, the auto-reload panel, the composer or the terminal — i.e. anything that talks to Anthropic or spawns a `claude` process.
 
 ## The line between reading and running
 
@@ -27,6 +27,7 @@ The app has two halves and they are not the same kind of thing. **Everything tha
 - **A PowerShell is a terminal of its own, never the parent of a CLI of ours** — it holds no transcript, and it can be opened as administrator only behind the same switch as an elevated CLI ([below](#powershells-the-shells-of-a-session)).
 - **An elevated terminal is the same terminal with a different parent**: the elevated host, which runs `claude.exe` on a session or a PowerShell, nothing else, and dies with the server's connection. Off until it is turned on, and turning it on is the only UAC prompt the feature ever shows.
 - **The pseudo-console is OURS and pinned**, like the Node runtime a release carries: `useConptyDll: true`, never the one the machine's Windows build happens to have.
+- **Nothing is typed into a screen the app cannot read.** A prompt from the conversation goes in only with the CLI's prompt box in sight and empty, and Enter is pressed only once the text is seen in it ([below](#writing-from-the-conversation)).
 - **A pseudo-terminal belongs to the server, not to the tab.** Closing a browser detaches; it never kills anything.
 - **Except a session that never became a conversation, which nobody may leave running for ever** — one minute after the last browser leaves, in both doors, because there is no transcript, no cache and no page in the app that can reach it.
 - **A terminal outlives the CLI inside it**, because the last screen is the only diagnosis a failed start leaves.
@@ -455,7 +456,7 @@ There is no idle timeout, deliberately, and unlike the composer's fixed hour: a 
   - **A press anywhere inside the panel calls `preventDefault`** (except on a `button`, which owns its own focus, and inside the xterm host, where a press is a cursor being placed or a selection dragged). Nothing else in the panel is focusable, so without it a press on the bar or the drag handle sends the focus to `body`: the panel collapses mid-gesture, and — worse — the focus is then nowhere, so the next click outside fires no `focusout` and the panel would stay open for good.
   - **The check is deferred a tick and asked of `document.activeElement`, behind `document.hasFocus()`.** `relatedTarget` is null for the commonest move of all, a click on a paragraph of the conversation, which nothing can focus; and alt-tabbing to another window fires no `focusout` at all, which is the behaviour wanted — leaving the browser says nothing about this panel. A maximised terminal is exempt: its own button is what brings it back.
 - **A closed tab detaches and nothing more** — unless the session never became a conversation, and then the detaching is what starts its minute ([above](#a-session-that-never-became-a-conversation)). Coming back replays a bounded scrollback (`SCROLLBACK_BYTES`, 256 KB, trimmed whole chunks from the front), is then **told what the program has switched on**, and the terminal is where it was. That is also what makes `/new` work in terminal mode: the handover to `/session/<id>` remounts the component and it comes back attached.
-- **The replay is raw bytes and can begin mid-escape**, so it is prefixed with a reset (leave the alternate screen, stop mouse reporting, show the cursor, drop the colour) and the client follows it by sending its real size, which makes a full-screen TUI repaint everything. Keeping a rendered screen server-side (`@xterm/headless`) is the alternative, and has not been needed.
+- **The replay is raw bytes and can begin mid-escape**, so it is prefixed with a reset (leave the alternate screen, stop mouse reporting, show the cursor, drop the colour) and the client follows it by sending its real size, which makes a full-screen TUI repaint everything. The rendered screen the server keeps is for [reading the prompt box](#writing-from-the-conversation), and is not what a browser is sent.
 
   **The backlog is a RECORD of what happened; the modes are a STATE, and a state has to be sent as one.** A program declares them once, at startup — alternate screen, mouse reporting, bracketed paste, focus reporting, the keyboard protocol — and the ring is trimmed from the front, so a terminal that has produced 256 KB (two streamed answers) no longer contains any of them. Reset, then replay, and a reattaching xterm is left believing none of them are on. Everything that reads as "the app's terminal is broken on this machine" comes out of that one hole, and it is four bugs rather than one: **no alternate screen**, so the CLI's repaint lands on top of the replayed text and the panel reads as corrupt, with two status lines; **no bracketed paste**, so Ctrl+V arrives as typing, every newline in it submits, only the last fragment is left in the box and `[Pasted text]` never appears; **no mouse reporting**, so a click cannot move the cursor; and, before the server owned the answer, **no keyboard protocol**, so Shift+Enter sent the prompt. All four measured together by shrinking `SCROLLBACK_BYTES` to 4 KB and attaching a second socket — which is also the only sane way to test it ([AI_TESTING.md](AI_TESTING.md), check 38).
 
@@ -491,6 +492,31 @@ The slot at the foot of the conversation is shared with the composer, and everyt
 - **`position: sticky` creates a stacking context**, so a `fixed inset-0 z-50` panel rendered inside that slot is numbered only against its siblings, and the follow pill — a later sibling of the scroller, with no z-index at all — paints straight over it. `elementFromPoint` in the middle of a full-screen terminal answered with the pill. The page lifts the whole slot instead, which is the only reason `SessionTerminal` reports its full-screen state upwards.
 - **The keys belong to the CLI.** `isFromTerminal` asks the DOM, and the find bar's Ctrl+F and the page's Escape both stand aside for anything born inside `[data-terminal]`. Asked of the DOM rather than tracked in state, because xterm moves focus between its helper textarea and its own elements as it pleases, and a boolean beside that would be wrong exactly when it mattered.
 - **Ctrl+V pastes, and the way to make it paste is to do nothing.** xterm maps every Ctrl+letter to its control code — `\x16` here — and that mapping carries `cancel: true`, so xterm calls `preventDefault` and the browser's own paste command never runs. Its `paste` listener was there the whole time, bracketed-paste and all; nothing was reaching it. Returning false from the custom handler makes `_keyDown` bail before that `cancel`, the browser pastes into the helper textarea, and the listener does the rest. Worth knowing: this is the NATIVE paste command, not `navigator.clipboard`, so it keeps working from another machine over plain HTTP, where that API does not exist ([Remote access](AI_REMOTE_ACCESS.md)).
+
+### Writing from the conversation
+
+The input over the terminal's bar (`PromptInput.tsx`) is a way to write to Claude without opening the terminal. It is not a second way to run Claude: `POST /api/sessions/:id/terminal/prompt` types into the prompt box of the CLI that is already there, and starts the terminal first when there is none. So there is still one writer, and everything in this section about the terminal goes on holding.
+
+**Whether it can be written in is read off the screen** (`core/promptBox.ts`), on a copy of it the server draws with `@xterm/headless` from the bytes the browsers get. On the server because it has to hold with the panel collapsed and with nobody attached, and because checking and typing have to be one step. It costs 0.16 ms per full repaint of a 200x50 screen.
+
+The pid file is not enough: with the detailed transcript (Ctrl+O) or the prompt search (Ctrl+R) on screen there is no box, and it goes on saying `idle`. It is only used to word the reason, and to refuse with a dialog standing over a draft.
+
+What the box is, measured on 2.1.358 in both renderers and from 42 to 110 columns:
+
+- **The rows between two rules with the cursor in them, the first starting with `❯`.** The character after it is a no-break space. The upper rule carries the session's name, which on a narrow screen can take all of it but the last cell, and `↑ N more` when the text is taller than the box, and then the `❯` is out of sight.
+- **What the CLI suggests in an empty box is dim**, and that is what tells it from text. The arguments it hints after a command (`/model  [model]`) are not, so a box may hold more than was sent.
+- **A `!` instead of the `❯` is shell mode, and never an empty box**, even with nothing after it: what is pasted there is run.
+- **A long paste is drawn as `[Pasted text #1 +8 lines]`**, so what is compared are the letters and digits around such a mark, and never the whole text.
+
+**What opens while a prompt is on its way in cannot be answered by it.** A dialog that takes the keys takes the box away too, so the Enter is not sent. One that opens with text already in the box leaves the keys to the box (*Send or clear your message to answer*), and there Enter sends the text and the question stays. A paste that reaches a permission before we have seen it goes to the box as well, and a `1` does not pick *Yes*.
+
+**A draft in the box can be set aside**, which is the CLI's own Ctrl+S: it puts it back once the next prompt has gone. **Never while it says `draft stashed`**: it keeps one, and a second takes its place for good.
+
+**`/clear` and `/resume` leave the terminal of one session on another conversation**, and a prompt written on the first one's page would land in the second. It is refused, and `TerminalStatus.movedTo` is what the page links to.
+
+A browser's keys are held while a prompt goes in, so that nothing lands in the middle of it. **Not while the CLI is starting**, when the only way on may be to answer what it asks. A CLI that has drawn something and then nothing for 4 s with no box is taken to be asking.
+
+**When a Claude Code version draws the box another way**, the input says that the terminal is not at the prompt and sends nothing, and the terminal works as ever. Check 80 is what finds out, and a version review runs it.
 
 ### An elevated terminal: the same CLI, with administrator rights
 
