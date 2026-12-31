@@ -4,7 +4,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { TerminalServerMessage } from '@claude-history/shared';
+import type { PromptBoxStatus, TerminalServerMessage } from '@claude-history/shared';
 import { ArrowIcon, EnterIcon, PasteIcon } from '../icons.tsx';
 import { mainButton, quietButton } from './TerminalFooter.tsx';
 import { ACCENT_EVENT } from '../../lib/appIdentity.ts';
@@ -418,6 +418,8 @@ export interface TerminalScreenOptions {
   active: boolean;
   /** The socket to attach to. */
   path: string;
+  /** Changes with the program inside: the server attaches a socket to one, and not to the next. */
+  program?: string | null;
   mobile: boolean;
   /** Take the keys as soon as there is an xterm to type into. */
   autoFocus: boolean;
@@ -432,6 +434,8 @@ export interface TerminalScreenOptions {
   onError: (message: string | null) => void;
   /** The server said this terminal changed: its status has to be read again. */
   onStale: () => void;
+  /** What the CLI's prompt box holds, on every change, and null while it is not known. */
+  onPromptBox?: (box: PromptBoxStatus | null) => void;
 }
 
 /**
@@ -450,11 +454,11 @@ export function useGiveWay(to: string | undefined, giveWay: () => void) {
   }, [to]);
 }
 
-export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter, keyboardEnterBreaks = false, onError, onStale }: TerminalScreenOptions) {
+export function useTerminalScreen({ active, path, program, mobile, autoFocus, shiftEnter, keyboardEnterBreaks = false, onError, onStale, onPromptBox }: TerminalScreenOptions) {
   // Through a ref: a parent that passes a new closure per render must not cost a
   // new socket per render.
-  const callbacks = useRef({ onError, onStale });
-  callbacks.current = { onError, onStale };
+  const callbacks = useRef({ onError, onStale, onPromptBox });
+  callbacks.current = { onError, onStale, onPromptBox };
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -808,6 +812,7 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
         // attached, `keys` is it changing while we watch.
         else if (message.t === 'ready') enhancedKeysRef.current = message.enhancedKeys;
         else if (message.t === 'keys') enhancedKeysRef.current = message.enhanced;
+        else if (message.t === 'prompt') callbacks.current.onPromptBox?.(message.box);
       } catch {
         // A control frame we cannot read is a control frame we ignore.
       }
@@ -822,6 +827,7 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
      */
     socket.onerror = () => undefined;
     socket.onclose = (event) => {
+      if (!gone) callbacks.current.onPromptBox?.(null);
       // Ours (the cleanup), or a refusal: 1008 is cross-origin or a session the
       // server does not know, and neither is going to be different in a second.
       if (gone || event.code === 1008) return;
@@ -963,6 +969,7 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
 
     return () => {
       gone = true;
+      callbacks.current.onPromptBox?.(null);
       window.clearTimeout(retry);
       window.removeEventListener('online', nudge);
       document.removeEventListener('visibilitychange', nudge);
@@ -970,7 +977,7 @@ export function useTerminalScreen({ active, path, mobile, autoFocus, shiftEnter,
       resize.dispose();
       socket.close();
     };
-  }, [active, path, shiftEnter, reconnect]);
+  }, [active, path, program, shiftEnter, reconnect]);
 
   // The panel changed shape: re-measure and tell the CLI, which decides its
   // whole layout from the console size.

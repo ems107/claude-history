@@ -60,6 +60,7 @@ import type { McpLogsResponse,
   RequestMessageResponse,
   SubagentDetailResponse,
   TerminalStartRequest,
+  TerminalPromptRequest,
   TerminalStatus,
   ToolResultFileResponse,
   UpdateLogResponse,
@@ -595,6 +596,18 @@ export const api = {
   // layout from the console it is born into.
   terminalStart: async (id: string, body: TerminalStartRequest) => {
     const res = await fetch(`/api/sessions/${id}/terminal`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const payload = (await res.json()) as { ok?: boolean; error?: string };
+    if (!res.ok) throw new Error(payload.error ?? `${res.status} ${res.statusText}`);
+    return payload;
+  },
+  // Answers once Claude has taken it. A refusal is a 409 whose sentence says what
+  // is in the way.
+  terminalPrompt: async (id: string, body: TerminalPromptRequest) => {
+    const res = await fetch(`/api/sessions/${id}/terminal/prompt`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

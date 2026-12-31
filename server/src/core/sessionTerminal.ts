@@ -13,6 +13,7 @@ import type { SessionIndex } from './index.ts';
 import { pidAlive } from './live.ts';
 import { createLogger, localIso } from './logger.ts';
 import type { SessionToReopen } from './reopenSessions.ts';
+import { PromptBox } from './promptBox.ts';
 import { managedSettingsPath } from './retention.ts';
 import type { SessionChatService } from './sessionChat.ts';
 import { clampSize, loadNodePty, screenEnv, spawnLocal, type TerminalClient, TerminalScreen } from './terminalScreen.ts';
@@ -52,6 +53,9 @@ interface TerminalProcess {
   elevated: boolean;
   startedAt: Date;
   screen: TerminalScreen;
+  prompt: PromptBox;
+  /** The conversation it was last seen on ([SessionTerminalService.conversationOf]). */
+  conversation: string;
 }
 
 /**
@@ -98,6 +102,7 @@ export class SessionTerminalService implements TranscriptWriter {
   ) {
     // One listener per SSE client, same as the index's and the chat's emitters.
     this.events.setMaxListeners(100);
+    this.index.events.on('live-changed', () => this.noticeMoves());
     registerWriter(this);
   }
 
@@ -159,6 +164,12 @@ export class SessionTerminalService implements TranscriptWriter {
     if (holder) {
       return `This session is already open in ${holder}. Close it if you want to continue here.`;
     }
+    // Another session's terminal, which a `/clear` or a `/resume` took here.
+    for (const other of this.procs.keys()) {
+      if (other !== sessionId && this.running(other) && this.conversationOf(other) === sessionId) {
+        return 'This conversation is open in the terminal of another session, which moved to it. Close that terminal if you want to continue here.';
+      }
+    }
     // A real terminal elsewhere. Our own pids are excluded (they register in
     // ~/.claude/sessions like any other CLI), and `pidAlive` is re-checked
     // rather than trusted from the list, which is only rebuilt when something
@@ -189,6 +200,7 @@ export class SessionTerminalService implements TranscriptWriter {
 
   status(sessionId: string): TerminalStatus {
     const p = this.procs.get(sessionId);
+    const conversation = this.conversationOf(sessionId);
     return {
       sessionId,
       open: !!p,
@@ -200,6 +212,7 @@ export class SessionTerminalService implements TranscriptWriter {
       blockedReason: this.blockedReason(sessionId),
       elevated: p?.elevated ?? false,
       elevatedBlockedReason: this.elevatedBlockedReason(sessionId),
+      movedTo: conversation === sessionId ? null : conversation,
     };
   }
 
@@ -253,12 +266,15 @@ export class SessionTerminalService implements TranscriptWriter {
     // and only now, so a start that failed leaves that screen where it was.
     this.procs.delete(sessionId);
 
+    const screen = new TerminalScreen(child, options, `terminal for ${sessionId}`);
     const p: TerminalProcess = {
       sessionId,
       cwd,
       elevated,
       startedAt: new Date(),
-      screen: new TerminalScreen(child, options, `terminal for ${sessionId}`),
+      screen,
+      prompt: new PromptBox(screen, (box) => screen.tell({ t: 'prompt', box })),
+      conversation: sessionId,
     };
     this.procs.set(sessionId, p);
 
@@ -284,6 +300,7 @@ export class SessionTerminalService implements TranscriptWriter {
           (finished ? 'closing it' : 'keeping the screen'),
       );
       p.screen.ended(exitCode ?? null);
+      p.prompt.dispose();
       if (finished) this.procs.delete(sessionId);
       this.events.emit('terminal-changed', sessionId);
       // The LIVE badge is driven by ~/.claude/sessions, and a CLI on its way out
@@ -298,13 +315,41 @@ export class SessionTerminalService implements TranscriptWriter {
   /** Attaches a browser ([TerminalScreen.attach]). Returns the detach. */
   attach(sessionId: string, client: TerminalClient): () => void {
     const p = this.procs.get(sessionId);
-    if (p) return p.screen.attach(client);
+    if (p) {
+      const detach = p.screen.attach(client);
+      client.sendJson({ t: 'prompt', box: p.prompt.status });
+      return detach;
+    }
     client.sendJson({ t: 'error', message: 'No terminal is open for this session.' });
     return () => {};
   }
 
   write(sessionId: string, data: string): void {
-    this.procs.get(sessionId)?.screen.write(data);
+    this.procs.get(sessionId)?.prompt.type(data);
+  }
+
+  /**
+   * Sends a prompt through the terminal's own prompt box. Throws the reason when
+   * it cannot, in the words the page shows ([PromptBox.send]).
+   */
+  async sendPrompt(sessionId: string, text: string, setAside: boolean): Promise<void> {
+    const p = this.procs.get(sessionId);
+    if (!p?.screen.running) throw new Error('No terminal is open for this session.');
+    if (this.conversationOf(sessionId) !== sessionId) {
+      throw new Error('This terminal is on another conversation now. Open it to write there.');
+    }
+    // A question with a draft under it: setting the draft aside would hand the
+    // keys to the question. With the box empty the file is only behind.
+    if (p.prompt.status.state !== 'empty' && this.liveEntryOf(p)?.status === 'waiting') {
+      throw new Error('Claude is waiting for an answer in the terminal.');
+    }
+    try {
+      await p.prompt.send(text, setAside);
+      log.info(`prompt of ${String(text.length)} characters sent to the terminal for ${sessionId}`);
+    } catch (err) {
+      log.warn(`prompt not sent to the terminal for ${sessionId}`, err);
+      throw err;
+    }
   }
 
   resize(sessionId: string, cols: number, rows: number): void {
@@ -383,6 +428,21 @@ export class SessionTerminalService implements TranscriptWriter {
     return (p && this.liveEntryOf(p)?.sessionId) ?? sessionId;
   }
 
+  /**
+   * Says it when a terminal moves to another conversation, for both of them: what
+   * can be done from each page has changed. `live-changed` does not, when the CLI
+   * moves before it was ever seen on the first one.
+   */
+  private noticeMoves(): void {
+    for (const [sessionId, p] of this.procs) {
+      const now = this.conversationOf(sessionId);
+      if (now === p.conversation) continue;
+      const moved = new Set([sessionId, p.conversation, now]);
+      p.conversation = now;
+      for (const id of moved) this.events.emit('terminal-changed', id);
+    }
+  }
+
   private liveEntryOf(p: TerminalProcess) {
     return p.screen.pid === null ? undefined : this.index.liveSessions.find((l) => l.pid === p.screen.pid);
   }
@@ -452,6 +512,7 @@ export class SessionTerminalService implements TranscriptWriter {
 
   private killPty(p: TerminalProcess, why: string): void {
     const child = p.screen.release();
+    p.prompt.dispose();
     if (!child) return;
     log.info(`killing terminal for ${p.sessionId} (${why})`);
     child.terminate();

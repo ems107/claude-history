@@ -17,7 +17,7 @@ import { RAIL } from './Turn.tsx';
  * see it. It is replaced by the real thing the moment the transcript catches
  * up — same text, drawn by the same `Bubble`, so the swap is invisible.
  */
-export function PendingTurn({ text, children }: { text: string; children?: ReactNode }) {
+export function PendingTurn({ text, queued = false, children }: { text: string; queued?: boolean; children?: ReactNode }) {
   return (
     <div className="space-y-1.5">
       {/* Dimmed, because it is a claim about the future: the server has taken
@@ -28,7 +28,7 @@ export function PendingTurn({ text, children }: { text: string; children?: React
           header={
             <div className="mb-1 flex items-center gap-2 text-[11px] text-[var(--text-dim)]">
               <span className="font-semibold text-[var(--accent)]">USER</span>
-              <span>sending…</span>
+              <span>{queued ? 'waiting its turn…' : 'sending…'}</span>
             </div>
           }
         >

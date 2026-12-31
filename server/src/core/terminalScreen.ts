@@ -108,6 +108,9 @@ export class TerminalScreen {
   child: TerminalChild | null;
   exit: TerminalExit | null = null;
   readonly clients = new Set<TerminalClient>();
+  /** Whoever else follows this terminal: the prompt box of a session's ([promptBox.ts]). */
+  onOutput: ((data: string) => void) | null = null;
+  onResize: ((size: { cols: number; rows: number }) => void) | null = null;
   /**
    * When the last browser left, or null while one is attached.
    *
@@ -161,11 +164,20 @@ export class TerminalScreen {
     return { cols: this.cols, rows: this.rows };
   }
 
+  get cursorShown(): boolean {
+    return this.modes.get(25) !== false;
+  }
+
+  /** Says something to every browser attached. */
+  tell(message: unknown): void {
+    for (const client of this.clients) client.sendJson(message);
+  }
+
   /** The process ended by itself: recorded, and said to whoever is watching. */
   ended(exitCode: number | null): void {
     this.exit = { code: exitCode, at: localIso(new Date()) };
     this.child = null;
-    for (const client of this.clients) client.sendJson({ t: 'exit', code: exitCode });
+    this.tell({ t: 'exit', code: exitCode });
   }
 
   /**
@@ -175,7 +187,7 @@ export class TerminalScreen {
   release(): TerminalChild | null {
     const child = this.child;
     this.child = null;
-    for (const client of this.clients) client.sendJson({ t: 'exit', code: null });
+    this.tell({ t: 'exit', code: null });
     this.clients.clear();
     return child;
   }
@@ -241,6 +253,7 @@ export class TerminalScreen {
 
   resize(cols: number, rows: number): void {
     ({ cols: this.cols, rows: this.rows } = clampSize(cols, rows));
+    this.onResize?.(this.size);
     if (!this.running) return;
     try {
       this.child?.resize(this.cols, this.rows);
@@ -255,11 +268,12 @@ export class TerminalScreen {
     const before = this.enhancedKeys;
     this.scanModes(data);
     for (const client of this.clients) client.sendBytes(bytes);
+    this.onOutput?.(data);
     // Rare enough to be an event rather than a field on the status: the program
     // asks once, at startup, and gives it up on the way out.
     if (this.enhancedKeys !== before) {
       log.info(`${this.label}: modifier-aware keys ${this.enhancedKeys ? 'on' : 'off'}`);
-      for (const client of this.clients) client.sendJson({ t: 'keys', enhanced: this.enhancedKeys });
+      this.tell({ t: 'keys', enhanced: this.enhancedKeys });
     }
   }
 

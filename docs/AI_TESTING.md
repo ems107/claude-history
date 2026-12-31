@@ -57,7 +57,7 @@ Duplicate uuids (replays) and branching parents (rewinds) need a real parse: cou
 
 ## Two rules for any check that runs Claude
 
-Checks 8, 19, 23, 37, 38 and 40 spawn real `claude` processes against the user's subscription.
+Checks 8, 19, 23, 37, 38, 40 and 80 spawn real `claude` processes against the user's subscription.
 
 1. **Use `haiku` or `sonnet`, never `opus` or `fable`, and `low` effort.** None of these checks measures intelligence — they measure that the channel, the transcript, the indicator and the process cleanup work.
 
@@ -1195,6 +1195,21 @@ groups is what check 43's `pre-loss` guard fires on.
 - **Nothing elevated outlives the server.** Close with × → the `claude.exe` goes. Start another, then `dev.ps1 -Stop`: the host's `node.exe` and its `claude.exe` are both gone within seconds (`Get-Process claude, node`, compared against the pids noted before) — the host kills its trees when the socket closes, however the server ended.
 - **From the phone**, signed in to the dev instance: the shield starts one with no prompt anywhere, and Settings draws the panel's state with no button.
 - `/new` with the box ticked comes up elevated; unticked, ordinary; reload `/new` and the box is unticked again.
+
+**80. Writing from the conversation** ([Running Claude](AI_RUNNING_CLAUDE.md#writing-from-the-conversation)). In Chrome over CDP on the dev instance, in the test folder. Resumed from the app, a session keeps the model it last answered with, so one started with `--model haiku` stays on it. **The first two are what a new Claude Code version is checked with.**
+
+- **What is in the way.** With the terminal running, each of these must put its notice over the input and leave Enter doing nothing: text typed in the terminal, `!` alone in it, `/model`, `/config`, Ctrl+O, Ctrl+R, and a permission (`--permission-mode default`). Leaving each one must clear it. An empty box, and one drawn while Claude works, must say nothing.
+- **What goes in.** A short prompt, one of several lines, one near `CHAT_MESSAGE_MAX`, one with `ñ` and an emoji, `/model` and `!echo hi`: each empties the input and arrives in the transcript as written. Again with `"tui": "default"`, and with a session named at length on a terminal 42 columns wide.
+- **From closed**: type and press Enter with no terminal. `Starting Claude…`, then the echo, then the answer, and the terminal stays put away.
+- **While it works**: the second prompt's echo says `waiting its turn…` under the turn in flight, whose row goes on, and is answered after it. The same text sent twice draws two echoes.
+- **The draft.** Type in the terminal, click outside, *Set it aside and send*: the prompt is answered and the draft is back in the terminal. With one already set aside the button is not offered.
+- **The permission is never answered.** Send a prompt while one is on its way: it stays on screen unanswered, and Esc is what ends it.
+- **`/clear` from the input**, also as the first thing sent with no terminal: the notice says the terminal is on another conversation, and *Go to it* lands on it, where there is no input until the first terminal is closed.
+- **The text survives** a reload and a look at another session, and goes once it is sent. Left and come back to half way through a send (delay `/terminal/prompt`), Send is off and the text goes when the send ends.
+- **After the CLI ends**: with `/exit`, sending starts another and the terminal stays put away. Killed by its pid with `/model` on screen, the next prompt starts another and the one after it goes too.
+- **What cannot be read as sent**: a text ending in `\`, and one sent over a draft that is itself a `[Pasted text]`, both arrive.
+- **Over `CHAT_MESSAGE_MAX`** it says so and cuts nothing.
+- **At 360px**: Enter breaks the line, Send is 40px, nothing scrolls sideways, also turned to 740x360. Pinned on a desktop, the terminal and the input are both there and a click on the input does not fold the panel. At *Full* width the follow pill is over the input, not on it.
 
 **78. PowerShells** ([Running Claude](AI_RUNNING_CLAUDE.md#powershells-the-shells-of-a-session)). On an instance with its own `--port` and data folder, against any session with a `powershell` block. **Replace the block's text in the DOM before pressing `Run`**: the button runs what is on screen, and a real block does real things.
 

@@ -1987,6 +1987,32 @@ export interface TerminalStatus {
    * up for another copy of the app. Null when it can.
    */
   elevatedBlockedReason: string | null;
+  /**
+   * The conversation the CLI is on now, when it is no longer this session: a
+   * `/clear` or a `/resume` moves it to another one, in the same terminal. What
+   * is written there goes to that one.
+   */
+  movedTo: string | null;
+}
+
+/**
+ * What the prompt box of the CLI in a terminal is doing: `starting` until it is
+ * first drawn, `empty` and it can be written in, `draft` and somebody already
+ * has, `absent` when the screen is showing something else (a permission, a menu,
+ * the transcript) or is not one the app can read.
+ */
+export interface PromptBoxStatus {
+  state: 'starting' | 'empty' | 'draft' | 'absent';
+  /** A draft is already set aside in the CLI, which keeps only one. */
+  stashed: boolean;
+}
+
+/** A prompt to write into a terminal's CLI and send. */
+export interface TerminalPromptRequest {
+  /** At most `CHAT_MESSAGE_MAX` characters. */
+  text: string;
+  /** What is already written there is set aside first, and the CLI puts it back afterwards. */
+  setAside?: boolean;
 }
 
 export interface TerminalStartRequest {
@@ -2048,6 +2074,8 @@ export type TerminalServerMessage =
    * own rather than as the bare CR every terminal sends for Enter.
    */
   | { t: 'keys'; enhanced: boolean }
+  /** On attach and on every change. Only a session's terminal has a prompt box, never a PowerShell. */
+  | { t: 'prompt'; box: PromptBoxStatus }
   | { t: 'error'; message: string };
 
 // ---- The PowerShells of a session ----

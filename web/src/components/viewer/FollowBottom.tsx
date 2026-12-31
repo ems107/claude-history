@@ -12,6 +12,8 @@ export interface FollowBottom {
   /** Pinned to the bottom: new content keeps the view at the end. */
   following: boolean;
   toggle: () => void;
+  /** Go to the end and stay there, whatever it was doing when asked. */
+  engage: () => void;
   /**
    * Messages that have landed since the reader let go of the end. Always 0 while
    * following — what arrives is on screen as it arrives — so it is only ever a
@@ -254,10 +256,14 @@ export function useFollowBottom(
     // the ones far from the bottom would read as "the reader scrolled up".
     if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
   }, [scrollEl]);
+  const engage = useCallback(() => {
+    if (!followingRef.current) toggle();
+  }, [toggle]);
 
   return {
     following,
     toggle,
+    engage,
     unseen,
     footerHeight,
     scrollRef: setScrollEl,

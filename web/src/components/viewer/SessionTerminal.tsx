@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { LiveInfo, SessionDetailResponse } from '@claude-history/shared';
+import type { LiveInfo, PromptBoxStatus, SessionDetailResponse } from '@claude-history/shared';
 import { api } from '../../api/client.ts';
 import { busyFromLive, cacheClockOf, CloseSessionDialog, closingNeedsAsking } from './CloseSessionDialog.tsx';
 import { useBackDismiss, useIsMobile, useMedia, useTerminalKeyboard } from '../../lib/mobile.ts';
@@ -11,7 +11,7 @@ import {
   readHeight,
 } from '../../lib/terminalPrefs.ts';
 import { BlockedBar } from './BlockedBar.tsx';
-import { PILL_CORNER_PX } from './FollowBottom.tsx';
+import { PromptInput } from './PromptInput.tsx';
 import { StartTerminalBar, TerminalBar } from './TerminalBar.tsx';
 import { StartTerminalFooter, TerminalFooter } from './TerminalFooter.tsx';
 import { PasteBox, SHIFT_ENTER_KITTY, TerminalKeys, useGiveWay, useTerminalScreen } from './terminalScreen.tsx';
@@ -29,7 +29,6 @@ import { PasteBox, SHIFT_ENTER_KITTY, TerminalKeys, useGiveWay, useTerminalScree
  */
 export function SessionTerminal({
   sessionId,
-  columnWidth,
   /** Called once a terminal has really started, so `/new` can begin waiting for a transcript. */
   onStarted,
   /**
@@ -74,10 +73,14 @@ export function SessionTerminal({
   live = null,
   /** Changes when the page goes to something in the conversation. See [useGiveWay]. */
   yieldTo,
+  /**
+   * A prompt was sent from the input over the terminal, which is drawn only where
+   * this is given: `/new` has no conversation to write from, and its terminal
+   * comes up open.
+   */
+  onPrompt,
 }: {
   sessionId: string;
-  /** A CSS length, not a number — `min(896px, 100vw)` and the like. */
-  columnWidth?: string;
   onStarted?: () => void;
   autoStart?: boolean;
   autoStartElevated?: boolean;
@@ -85,6 +88,7 @@ export function SessionTerminal({
   onLayout?: (layout: { full: boolean; open: boolean; height: number; rightGap: number }) => void;
   live?: LiveInfo | null;
   yieldTo?: string;
+  onPrompt?: (text: string) => void;
 }) {
   const queryClient = useQueryClient();
   const status = useQuery({ queryKey: ['terminal', sessionId], queryFn: () => api.terminalStatus(sessionId) });
@@ -193,6 +197,7 @@ export function SessionTerminal({
     setPinned(false);
   }, [sessionId]);
   const [error, setError] = useState<string | null>(null);
+  const [promptBox, setPromptBox] = useState<PromptBoxStatus | null>(null);
   /**
    * Closing is asked about only when there is something to lose by it — a warm
    * cache, or a turn in flight ([CloseSessionDialog]). A terminal holding a dead
@@ -216,13 +221,27 @@ export function SessionTerminal({
   const { hostRef, termRef, focusOnOpen, refit, mods, armMod, fontSize, zoomBy, send } = useTerminalScreen({
     active: open,
     path: `/api/sessions/${sessionId}/terminal/ws`,
+    program: status.data?.startedAt,
     mobile,
     autoFocus: autoFocus ?? false,
     shiftEnter: SHIFT_ENTER_KITTY,
     keyboardEnterBreaks: true,
     onError: setError,
     onStale: () => void queryClient.invalidateQueries({ queryKey: ['terminal', sessionId] }),
+    onPromptBox: setPromptBox,
   });
+
+  // One that ends on its own, with `/exit`, leaves a bar like one that is closed.
+  // The next may be started from the input, which is not asking to see it.
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) {
+      setMinimised(true);
+      setFull(false);
+      setBackToBar(false);
+    }
+    wasOpen.current = open;
+  }, [open]);
 
   // `minimised` among them: coming back from a hidden host means xterm has been
   // measuring a box of zero, and nothing else would tell it otherwise.
@@ -442,7 +461,7 @@ export function SessionTerminal({
   }, [mobile, full, minimised, confirmClose, pinned, collapseIfOutside]);
 
   const start = useMutation({
-    mutationFn: async (elevated: boolean) => {
+    mutationFn: async ({ elevated }: { elevated: boolean; quietly?: boolean }) => {
       // The size the CLI is born into decides its layout, and the panel is
       // already on screen at its real height — so measure first and start with
       // the answer, rather than starting at a default and resizing after.
@@ -451,8 +470,11 @@ export function SessionTerminal({
       const rows = term?.rows ?? 24;
       return api.terminalStart(sessionId, { cols, rows, elevated });
     },
-    onSuccess: () => {
+    onSuccess: (_started, { quietly }) => {
       setError(null);
+      void queryClient.invalidateQueries({ queryKey: ['terminal', sessionId] });
+      // Started to send what was written over it, which is not asking to see it.
+      if (quietly) return;
       // Starting one is asking to SEE it: a terminal that comes up as a title
       // bar the moment it was asked for is the one behaviour nobody could
       // explain. Pressing the button is the same statement `/new` makes by
@@ -464,7 +486,6 @@ export function SessionTerminal({
       if (termRef.current) termRef.current.focus();
       else focusOnOpen.current = true;
       onStarted?.();
-      void queryClient.invalidateQueries({ queryKey: ['terminal', sessionId] });
     },
     onError: (err: Error) => setError(err.message),
   });
@@ -487,7 +508,7 @@ export function SessionTerminal({
       setError(elevatedBlocked);
       return;
     }
-    start.mutate(autoStartElevated === true);
+    start.mutate({ elevated: autoStartElevated === true });
   }, [autoStart, autoStartElevated, status.data, open, blocked, elevatedBlocked, sessionId, start]);
 
   const close = useMutation({
@@ -495,10 +516,6 @@ export function SessionTerminal({
     onSuccess: () => {
       setError(null);
       termRef.current?.clear();
-      // The next one is somebody else's to open: another browser can start it.
-      setMinimised(true);
-      setFull(false);
-      setBackToBar(false);
       void queryClient.invalidateQueries({ queryKey: ['terminal', sessionId] });
       void queryClient.invalidateQueries({ queryKey: ['sessions'] });
     },
@@ -678,7 +695,7 @@ export function SessionTerminal({
     </div>
   );
   /** The same kind it was: a dead administrator CLI comes back as one. */
-  const restart = running || (elevated ? elevatedBlocked : blocked) ? undefined : () => start.mutate(elevated);
+  const restart = running || (elevated ? elevatedBlocked : blocked) ? undefined : () => start.mutate({ elevated });
   const askToClose = () => {
     if (running && closingNeedsAsking(queryClient, sessionId)) setConfirmClose(true);
     else close.mutate();
@@ -819,6 +836,21 @@ export function SessionTerminal({
         />
       )}
       {!fullNow && notice}
+      {/* Not over an open terminal, which has a prompt of its own, unless it is
+          pinned: then the focus can be out here with the terminal in sight. */}
+      {onPrompt && status.data && !fullNow && (minimised || !open || pinned) && (running || !blocked) && (
+        <PromptInput
+          key={sessionId}
+          sessionId={sessionId}
+          running={running}
+          box={promptBox}
+          live={live}
+          movedTo={status.data.movedTo}
+          onStart={() => start.mutateAsync({ elevated: false, quietly: true })}
+          onOpenTerminal={expand}
+          onSent={onPrompt}
+        />
+      )}
       {/* The fade over the gap the sticky wrapper leaves, exactly as the
           composer draws it: the last message stops above the strip instead of
           dissolving into it. Outside the flow, so it takes no space. */}
@@ -876,28 +908,21 @@ export function SessionTerminal({
       )}
       {/* Blocked replaces the start bar rather than disabling its button: there
           is nothing to press, and the reason is the row. */}
-      {!open && blocked && <BlockedBar reason={blocked} columnWidth={columnWidth} strip={mobile} />}
+      {!open && blocked && <BlockedBar reason={blocked} strip={mobile} />}
       {!open && !blocked && mobile && (
         <StartTerminalFooter
           cwd={cwd}
           starting={start.isPending}
-          onStart={() => start.mutate(false)}
-          onStartElevated={elevatedBlocked ? undefined : () => start.mutate(true)}
+          onStart={() => start.mutate({ elevated: false })}
+          onStartElevated={elevatedBlocked ? undefined : () => start.mutate({ elevated: true })}
         />
       )}
       {!open && !blocked && !mobile && (
         <StartTerminalBar
           cwd={cwd}
           starting={start.isPending}
-          // The follow pill floats in this corner; give it back where the column
-          // reaches the window's edge. Same `max()` the composer does.
-          paddingRight={
-            columnWidth
-              ? `max(0.375rem, calc(${String(PILL_CORNER_PX)}px - var(--conv-box, 100vw) / 2 + ${columnWidth} / 2))`
-              : undefined
-          }
-          onStart={() => start.mutate(false)}
-          onStartElevated={elevatedBlocked ? undefined : () => start.mutate(true)}
+          onStart={() => start.mutate({ elevated: false })}
+          onStartElevated={elevatedBlocked ? undefined : () => start.mutate({ elevated: true })}
         />
       )}
     </div>
