@@ -13,6 +13,7 @@ import type { SessionIndex } from './index.ts';
 import { pidAlive } from './live.ts';
 import { createLogger, localIso } from './logger.ts';
 import type { SessionToReopen } from './reopenSessions.ts';
+import { PromptBox } from './promptBox.ts';
 import { managedSettingsPath } from './retention.ts';
 import type { SessionChatService } from './sessionChat.ts';
 import { clampSize, loadNodePty, screenEnv, spawnLocal, type TerminalClient, TerminalScreen } from './terminalScreen.ts';
@@ -52,6 +53,7 @@ interface TerminalProcess {
   elevated: boolean;
   startedAt: Date;
   screen: TerminalScreen;
+  prompt: PromptBox;
 }
 
 /**
@@ -253,12 +255,14 @@ export class SessionTerminalService implements TranscriptWriter {
     // and only now, so a start that failed leaves that screen where it was.
     this.procs.delete(sessionId);
 
+    const screen = new TerminalScreen(child, options, `terminal for ${sessionId}`);
     const p: TerminalProcess = {
       sessionId,
       cwd,
       elevated,
       startedAt: new Date(),
-      screen: new TerminalScreen(child, options, `terminal for ${sessionId}`),
+      screen,
+      prompt: new PromptBox(screen, (box) => screen.tell({ t: 'prompt', box })),
     };
     this.procs.set(sessionId, p);
 
@@ -284,6 +288,7 @@ export class SessionTerminalService implements TranscriptWriter {
           (finished ? 'closing it' : 'keeping the screen'),
       );
       p.screen.ended(exitCode ?? null);
+      p.prompt.dispose();
       if (finished) this.procs.delete(sessionId);
       this.events.emit('terminal-changed', sessionId);
       // The LIVE badge is driven by ~/.claude/sessions, and a CLI on its way out
@@ -298,13 +303,17 @@ export class SessionTerminalService implements TranscriptWriter {
   /** Attaches a browser ([TerminalScreen.attach]). Returns the detach. */
   attach(sessionId: string, client: TerminalClient): () => void {
     const p = this.procs.get(sessionId);
-    if (p) return p.screen.attach(client);
+    if (p) {
+      const detach = p.screen.attach(client);
+      client.sendJson({ t: 'prompt', box: p.prompt.status });
+      return detach;
+    }
     client.sendJson({ t: 'error', message: 'No terminal is open for this session.' });
     return () => {};
   }
 
   write(sessionId: string, data: string): void {
-    this.procs.get(sessionId)?.screen.write(data);
+    this.procs.get(sessionId)?.prompt.type(data);
   }
 
   resize(sessionId: string, cols: number, rows: number): void {
@@ -452,6 +461,7 @@ export class SessionTerminalService implements TranscriptWriter {
 
   private killPty(p: TerminalProcess, why: string): void {
     const child = p.screen.release();
+    p.prompt.dispose();
     if (!child) return;
     log.info(`killing terminal for ${p.sessionId} (${why})`);
     child.terminate();
