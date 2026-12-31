@@ -100,6 +100,15 @@ export function holdsPrompt(box: PromptBoxReading, text: string): boolean {
   return true;
 }
 
+/** Is `text` all the box holds, to the last symbol? A mark for a paste, or a box that hides its start, cannot say. */
+function holdsExactly(box: PromptBoxReading, text: string): boolean {
+  const solid = (s: string): string => s.normalize('NFC').replace(/\s+/g, '');
+  return !box.scrolled && solid(box.text) === solid(text);
+}
+
+/** What ends the CLI when it is sent. */
+const ENDS_IT_RE = /^(?:\/(?:exit|quit)|exit|quit|:w?q!?)$/i;
+
 /**
  * What is safe to paste: no control character but the tab and the line break. An
  * escape could close the paste early, and what followed would be typed as keys.
@@ -153,8 +162,8 @@ export class PromptBox {
   private sending = false;
   /** What was typed in a browser while a prompt was on its way in, or null while none is. */
   private held: string[] | null = null;
-  /** A prompt of ours that stayed in the box, and what the box said then if it was seen there. */
-  private left: { text: string; shown: string | null } | null = null;
+  /** A prompt of ours that stayed in the box, and what the box said then. */
+  private left: { text: string; shown: string } | null = null;
 
   constructor(
     private readonly screen: TerminalScreen,
@@ -211,9 +220,9 @@ export class PromptBox {
       if (!before) throw new Error(NOT_THERE);
       const left = this.left;
       this.left = null;
-      // The same one again, still there: it only needs the Enter. Set aside, it
-      // would come back as a second copy.
-      if (left?.text === text && holdsPrompt(before, text) && (left.shown === null || left.shown === before.text)) {
+      // Already written there: it only needs the Enter. Set aside, it would come
+      // back as a second copy.
+      if (holdsExactly(before, text) || (left?.text === text && left.shown === before.text)) {
         await this.enter(text);
         return;
       }
@@ -231,7 +240,6 @@ export class PromptBox {
       const pasted = text.endsWith('\\') ? `${text} ` : text;
       this.screen.write(`\u001b[200~${pasted.replace(/\n/g, '\r')}\u001b[201~`);
       if (!(await this.until((box) => box !== null && holdsPrompt(box, text), STEP_MS))) {
-        this.left = { text, shown: null };
         throw new Error('The message could not be seen in the terminal, so it was not sent. Open it to check.');
       }
       await this.enter(text);
@@ -257,8 +265,7 @@ export class PromptBox {
     let goneSince: number | null = null;
     while (Date.now() < deadline || goneSince !== null) {
       if (!this.screen.running) {
-        // It was asked to: `/exit`, or a bare `exit`.
-        if (this.screen.exit?.code === 0) return;
+        if (ENDS_IT_RE.test(text) && this.screen.exit?.code === 0) return;
         throw new Error('Claude ended before it took the message.');
       }
       const box = this.read();
@@ -271,7 +278,8 @@ export class PromptBox {
       }
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
-    this.left = { text, shown: this.read()?.text ?? null };
+    const shown = this.read()?.text;
+    if (shown) this.left = { text, shown };
     throw new Error('The message is written in the terminal, but it was not sent. Open it to send it.');
   }
 
