@@ -45,6 +45,7 @@ import {
   type ServerToHost,
 } from './protocol.ts';
 import { endPty, type KillScope } from '../util/endPty.ts';
+import { raisePriority } from '../util/priority.ts';
 
 /** With no terminal running and nothing said for this long, the host goes away. */
 const IDLE_EXIT_MS = 60_000;
@@ -96,6 +97,8 @@ function killAll(): void {
 }
 
 async function main(): Promise<void> {
+  // Before anything is started, which would inherit what the task gave us.
+  const notRaised = raisePriority();
   const handoffPath = path.join(dataDir, HANDOFF_FILE);
   let handoff: Handoff;
   try {
@@ -146,6 +149,7 @@ async function main(): Promise<void> {
       home: os.homedir(),
       elevated: isElevated(),
       pid: process.pid,
+      notRaised,
     });
   });
 

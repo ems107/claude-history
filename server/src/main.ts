@@ -31,7 +31,8 @@ async function main(): Promise<void> {
   const config = loadConfig();
   initLogging(config.logsDir);
   const log = createLogger('server');
-  raisePriority();
+  const notRaised = raisePriority();
+  if (notRaised) log.warn(`could not raise the priority of this process, so it will be slow while the machine is busy: ${notRaised}`);
   for (const warning of config.warnings) createLogger('config').warn(warning);
 
   const index = new SessionIndex(config);

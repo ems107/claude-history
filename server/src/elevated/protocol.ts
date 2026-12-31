@@ -42,6 +42,8 @@ export type HostToServer =
       /** The host's own token is a High-integrity one. */
       elevated: boolean;
       pid: number;
+      /** Why it is still at the priority the task gave it — see `raisePriority`. */
+      notRaised: string | null;
     }
   | { t: 'spawned'; id: string; host: string }
   | { t: 'spawn-failed'; id: string; message: string }

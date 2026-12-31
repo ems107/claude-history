@@ -1,8 +1,8 @@
 import os from 'node:os';
-import { createLogger } from '../core/logger.ts';
 
 /**
- * Put this server ahead of the work it is there to watch.
+ * Put this process ahead of the work it is there to serve: the server, and the
+ * elevated host.
  *
  * Windows starts what a scheduled task runs BELOW normal, and what that starts
  * inherits it. A `claude.exe` in a terminal of its own, and every build it runs,
@@ -14,14 +14,16 @@ import { createLogger } from '../core/logger.ts';
  * only the priorities below normal, so the terminals and git run at normal.
  *
  * Here and not in the task, which an update never registers again.
+ *
+ * Answers why it could not, or null. It does not log, because the elevated host
+ * must not carry the logger.
  */
-export function raisePriority(): void {
-  if (process.platform !== 'win32') return;
-  const log = createLogger('server');
+export function raisePriority(): string | null {
+  if (process.platform !== 'win32') return null;
   try {
     os.setPriority(os.constants.priority.PRIORITY_ABOVE_NORMAL);
-    log.debug('running at above-normal priority');
+    return null;
   } catch (err) {
-    log.warn('could not raise the priority of this process — it will be slow while the machine is busy', err);
+    return err instanceof Error ? err.message : String(err);
   }
 }

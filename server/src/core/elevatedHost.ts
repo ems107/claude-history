@@ -365,6 +365,9 @@ export class ElevatedHost {
               this.conn = conn;
               socket.on('close', () => this.lost(conn));
               log.info(`elevated host connected (pid ${String(hostPid)})`);
+              if (msg.t === 'hello' && msg.notRaised) {
+                log.warn(`the elevated host could not raise its priority, so its terminals will be slow while the machine is busy: ${msg.notRaised}`);
+              }
               resolve(conn);
               return;
             }
